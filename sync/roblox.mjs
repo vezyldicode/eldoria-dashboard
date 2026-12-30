@@ -1,5 +1,5 @@
 // Talks to Roblox Open Cloud. Errors never contain the key.
-import { UNIVERSE, STORE, SEEN, STORE_READS_PER_MIN } from './config.mjs';
+import { UNIVERSE, STORE, SEEN, STORE_READS_PER_MIN, QUERIES_PER_MIN } from './config.mjs';
 
 const HOST = 'https://apis.roblox.com';
 export const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
@@ -24,11 +24,18 @@ async function request(key, method, path, body, tries = 5) {
     // 3000 = the question was too big; asking again does not help
     const again = (res.status === 429 && code !== 3000) || res.status >= 500;
     if (!again || n >= tries) throw new ApiError(res.status, code, String(message).slice(0, 200));
-    await sleep((Number(res.headers.get('retry-after')) || 2 ** n) * 1000);
+    await sleep((Number(res.headers.get('retry-after')) || (res.status === 429 && Number(res.headers.get('x-ratelimit-reset')) + n) || 2 ** n) * 1000);
   }
 }
 
+// Evenly spread, never in bursts.
+function pacer(perMinute) {
+  let next = 0;
+  return async () => { const at = Math.max(Date.now(), next); next = at + 60_000 / perMinute; await sleep(at - Date.now()); };
+}
+
 export function analytics(key) {
+  const turn = pacer(QUERIES_PER_MIN);
   let running = 0; const queue = [];
   const slot = async () => { if (running >= 3) await new Promise((go) => queue.push(go)); running++; };
   const free = () => { running--; queue.shift()?.(); };
@@ -36,6 +43,7 @@ export function analytics(key) {
   async function operation(path, body) {
     await slot();
     try {
+      await turn();
       let answer = await request(key, 'POST', path, body);
       for (let n = 0; answer && !answer.done; n++) {
         if (n > 40) throw new ApiError(504, 0, 'the query did not finish');
@@ -71,12 +79,7 @@ export function analytics(key) {
 }
 
 export function stores(key) {
-  let next = 0;
-  const pace = async () => { // evenly spread, never in bursts: the game needs the same limit for its saves
-    const at = Math.max(Date.now(), next);
-    next = at + 60_000 / STORE_READS_PER_MIN;
-    await sleep(at - Date.now());
-  };
+  const pace = pacer(STORE_READS_PER_MIN); // the game needs the same limit for its saves
   const base = `/cloud/v2/universes/${UNIVERSE}`;
   return {
     // everybody, last seen first: [{ id, seen }]

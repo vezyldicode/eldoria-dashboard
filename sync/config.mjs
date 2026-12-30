@@ -9,6 +9,9 @@ export const PERF_DAYS = 28;
 // The quick ranges of the date filter. For these Roblox itself counts different people (nobody counted twice).
 export const WINDOWS = [1, 7, 30, 90];
 
+// Roblox allows 30 questions a minute per key owner (documented, and in the x-ratelimit-limit header).
+export const QUERIES_PER_MIN = 27;
+
 // Data store reads share one limit with the running game (300 + 40 x players online a minute, for the whole game).
 // Staying well below it keeps the players' own saves safe.
 export const STORE_READS_PER_MIN = 100;

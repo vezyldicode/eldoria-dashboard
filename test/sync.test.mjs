@@ -75,3 +75,9 @@ test('wrong settings are all named at once', async () => {
   assert.deepEqual(await problems({ key: 'k', pass: 'long enough passphrase', api: api(0) }), []);
   assert.deepEqual(await problems({}), ['no-key', 'no-passphrase']);
 });
+test('cohorts are asked in parts Roblox accepts, and empty numbers are not split', async () => {
+  const s = setup(), asked = []; const api = { ...s.api, query: async (m, step, from, to, o) => { asked.push([m, (to - from) / DAY, o?.breakdown?.[0]]); return m === 'DailyRevenue' ? [] : s.api.query(m, step, from, to, o); } };
+  const data = await collect({ ...s, api });
+  assert.ok(asked.filter((a) => a[0] === 'DailyCohortRetention').every((a) => a[1] <= 10)); assert.ok(asked.filter((a) => a[0] === 'WeeklyCohortRetention').every((a) => a[1] <= 70));
+  assert.ok(data.cohorts.daily.length > 30); assert.ok(!asked.some((a) => a[0] === 'DailyRevenue' && a[2] === 'Platform')); assert.ok(asked.some((a) => a[0] === 'Visits' && a[2] === 'Platform'));
+});

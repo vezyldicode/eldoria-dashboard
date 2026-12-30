@@ -39,8 +39,11 @@ export async function collect({ key, includePlayers = false, old = null, now = D
   const perfStart = Math.max(start, end - cfg.PERF_DAYS * DAY);
   for (const m of [...cfg.BASE.slice(1), ...cfg.RETENTION, ...cfg.PLAIN]) run(m, () => api.query(m, 'OneDay', start, end), []).then((r) => { data.series[m] = flat(r); });
   for (const m of cfg.PERF) run(m, () => api.query(m, 'OneDay', perfStart, end), []).then((r) => { data.series[m] = flat(r); });
-  for (const m of ['ClientCrashRate15m', 'ClientFpsAvg']) run(`${m} / Platform`, () => api.query(m, 'OneDay', perfStart, end, { breakdown: ['Platform'] }), []).then((r) => { data.split[m] = { Platform: pack(r, 'Platform') }; });
-  for (const m of [...cfg.BASE, ...cfg.RETENTION]) for (const dim of cfg.DIMENSIONS) {
+  await Promise.all(jobs);
+  // A number without any value has no parts either: a young game would spend most of the 30 questions a minute on nothing.
+  const has = (m) => data.series[m]?.some((p) => p[1]);
+  for (const m of ['ClientCrashRate15m', 'ClientFpsAvg'].filter(has)) run(`${m} / Platform`, () => api.query(m, 'OneDay', perfStart, end, { breakdown: ['Platform'] }), []).then((r) => { data.split[m] = { Platform: pack(r, 'Platform') }; });
+  for (const m of [...cfg.BASE, ...cfg.RETENTION].filter(has)) for (const dim of cfg.DIMENSIONS) {
     if (cfg.NO_ACQUISITION.has(m) && /Acquisition|IsNewUser/.test(dim)) continue;
     if (/^Forward/.test(m) && dim === 'IsNewUser') continue; // retention is about new players only
     run(`${m} / ${dim}`, () => api.query(m, 'OneDay', start, end, { breakdown: [dim] }), []).then((r) => { (data.split[m] ??= {})[dim] = pack(r, dim, dim === 'Country' ? 25 : 12); });
@@ -51,8 +54,10 @@ export async function collect({ key, includePlayers = false, old = null, now = D
   run('First session length', () => api.query('TotalSessionsEndedInBucket', 'OneDay', start, end, { breakdown: ['SessionTimeBucket'] }), []).then((r) => { data.firstSession = pack(r, 'SessionTimeBucket', 40); });
   run('Players online per hour', () => api.query('PeakConcurrentPlayers', 'OneHour', perfStart, end), []).then((r) => { data.hourly.online = flat(r); });
   run('Robux per hour', () => api.query('ItemMonetizationRevenue', 'OneHour', Math.max(start, end - 90 * DAY), end), []).then((r) => { data.hourly.robux = flat(r); });
-  run('Daily cohorts', () => api.query('DailyCohortRetention', 'OneDay', Math.max(start, end - 60 * DAY), end, { breakdown: ['CohortDay'] }), []).then((r) => { data.cohorts.daily = cohorts(r, 'CohortDay'); });
-  run('Weekly cohorts', () => api.query('WeeklyCohortRetention', 'OneWeek', start, end, { breakdown: ['CohortWeek'] }), []).then((r) => { data.cohorts.weekly = cohorts(r, 'CohortWeek'); });
+  // Roblox answers at most 10 days (or 70 days for weeks) of cohorts at once
+  const inParts = async (m, step, from, size, dim) => { const all = []; for (let to = end; to > from; to -= size * DAY) all.push(...await api.query(m, step, Math.max(from, to - size * DAY), to, { breakdown: [dim] })); return all; };
+  run('Daily cohorts', () => inParts('DailyCohortRetention', 'OneDay', Math.max(start, end - 40 * DAY), 10, 'CohortDay'), []).then((r) => { data.cohorts.daily = cohorts(r, 'CohortDay'); });
+  run('Weekly cohorts', () => inParts('WeeklyCohortRetention', 'OneWeek', Math.max(start, end - 140 * DAY), 70, 'CohortWeek'), []).then((r) => { data.cohorts.weekly = cohorts(r, 'CohortWeek'); });
   run('Thumbnails: impressions', () => api.query('ThumbnailImpressions', 'None', Math.max(start, end - 30 * DAY), end, { breakdown: ['ThumbnailAsset'] }), []).then((r) => { (data.thumbs ??= {}).shown = totals(r, 'ThumbnailAsset'); });
   run('Thumbnails: play rate', () => api.query('ThumbnailQualifiedPTR', 'None', Math.max(start, end - 30 * DAY), end, { breakdown: ['ThumbnailAsset'] }), []).then((r) => { (data.thumbs ??= {}).rate = totals(r, 'ThumbnailAsset'); });
 
