@@ -298,7 +298,7 @@ const PROBLEMS = {
 };
 async function boot() {
   try { if (localStorage.theme) document.documentElement.dataset.theme = localStorage.theme; } catch { /* private window */ }
-  let file = null; try { const r = await fetch('data.enc', { cache: 'no-cache' }); if (r.ok) file = await r.arrayBuffer(); } catch { /* offline */ }
+  let file = null, made = null; try { const r = await fetch('data.enc', { cache: 'no-cache' }); if (r.ok) { file = await r.arrayBuffer(); made = Date.parse(r.headers.get('last-modified')) || null; } } catch { /* offline */ }
   const demo = el('button', { class: 'btn', onclick: async (e) => { e.target.disabled = true; try { start(await (await fetch('demo.json')).json()); } catch { e.target.disabled = false; error.textContent = 'Không tải được dữ liệu mẫu.'; } } }, 'Xem thử với dữ liệu mẫu');
   const error = el('p', { class: 'error', role: 'alert' });
   if (!file) {
@@ -307,7 +307,7 @@ async function boot() {
   }
   const known = await recall(); if (known) try { return start(await open(file, known)); } catch { await forget(); }
   const pass = el('input', { type: 'password', autocomplete: 'current-password', required: true, 'aria-label': 'Mật khẩu' }), keep = el('input', { type: 'checkbox' }), go = el('button', { class: 'btn main' }, 'Mở');
-  app.replaceChildren(el('div', { class: 'lock' }, el('h1', {}, 'Số liệu Eldoria RPG'), el('p', {}, 'Dữ liệu được mã hóa. Nhập mật khẩu của đội để mở.'), el('form', { onsubmit: async (e) => { e.preventDefault(); go.disabled = true; go.textContent = 'Đang mở…'; error.textContent = ''; try { const key = await deriveKey(pass.value, UNIVERSE), data = await open(file, key); if (keep.checked) await remember(key).catch(() => null); start(data); } catch { error.textContent = 'Sai mật khẩu.'; go.disabled = false; go.textContent = 'Mở'; pass.select(); } } }, pass, el('label', { class: 'check' }, keep, 'Nhớ trên máy này'), go, error), el('hr'), demo));
+  app.replaceChildren(el('div', { class: 'lock' }, el('h1', {}, 'Số liệu Eldoria RPG'), el('p', {}, 'Dữ liệu được mã hóa. Nhập mật khẩu của đội để mở.'), made && el('p', {}, `Bản dữ liệu này được đăng lúc ${stamp(made)}.`), el('form', { onsubmit: async (e) => { e.preventDefault(); go.disabled = true; go.textContent = 'Đang mở…'; error.textContent = ''; try { const key = await deriveKey(pass.value, UNIVERSE), data = await open(file, key); if (keep.checked) await remember(key).catch(() => null); start(data); } catch { error.textContent = `Mật khẩu này không mở được bản dữ liệu${made ? ` đăng lúc ${stamp(made)}` : ''}. Nếu bạn vừa đổi DASH_PASSPHRASE, hãy đợi lượt đồng bộ kế tiếp xong rồi tải lại trang, hoặc thử mật khẩu trước đó.`; go.disabled = false; go.textContent = 'Mở'; pass.select(); } } }, pass, el('label', { class: 'check' }, el('input', { type: 'checkbox', onchange: (e) => { pass.type = e.target.checked ? 'text' : 'password'; } }), 'Hiện mật khẩu'), el('label', { class: 'check' }, keep, 'Nhớ trên máy này'), go, error), el('hr'), demo));
   pass.focus();
 }
 boot();

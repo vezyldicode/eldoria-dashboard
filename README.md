@@ -27,7 +27,7 @@ Trang số liệu nội bộ của Eldoria RPG: https://vezyldicode.github.io/el
 *Settings → Secrets and variables → Actions → New repository secret*:
 
 - `ROBLOX_API_KEY`: khóa vừa tạo
-- `DASH_PASSPHRASE`: mật khẩu mở trang, **ít nhất 16 ký tự**. File mã hóa ai cũng tải về được, nên mật khẩu ngắn có thể bị dò ra. Tốt nhất là để trình quản lý mật khẩu tạo.
+- `DASH_PASSPHRASE`: mật khẩu mở trang, **ít nhất 16 ký tự**. File mã hóa ai cũng tải về được, nên mật khẩu ngắn có thể bị dò ra. Tốt nhất là để trình quản lý mật khẩu tạo. Mật khẩu mới chỉ có hiệu lực từ lượt đồng bộ kế tiếp; trước đó trang vẫn mở bằng mật khẩu cũ.
 
 ### 3. Chạy lần đầu
 

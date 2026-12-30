@@ -6,11 +6,14 @@ export const ITERATIONS = 600_000;
 // A salt only has to differ between projects. Fixed, so a browser may keep its (non-extractable) key from one refresh to the next.
 const salt = (universe) => c.subtle.digest('SHA-256', new TextEncoder().encode(`eldoria-dashboard|${universe}`));
 
+// A pasted space or line break, and the two ways to store a Vietnamese accent, must not decide about right or wrong (same in site/crypto.js).
+export const tidy = (text) => (text ?? '').normalize('NFC').trim();
+
 export function checkPassphrase(text) {
-  if (!text || text.length < 16) throw new Error('DASH_PASSPHRASE must have at least 16 characters: the encrypted file is public, so a short one could be guessed.');
+  if (tidy(text).length < 16) throw new Error('DASH_PASSPHRASE must have at least 16 characters: the encrypted file is public, so a short one could be guessed.');
 }
 async function key(pass, universe) {
-  const raw = await c.subtle.importKey('raw', new TextEncoder().encode(pass), 'PBKDF2', false, ['deriveKey']);
+  const raw = await c.subtle.importKey('raw', new TextEncoder().encode(tidy(pass)), 'PBKDF2', false, ['deriveKey']);
   return c.subtle.deriveKey({ name: 'PBKDF2', hash: 'SHA-256', salt: await salt(universe), iterations: ITERATIONS }, raw, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
 }
 export async function encrypt(data, pass, universe) {

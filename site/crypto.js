@@ -2,8 +2,9 @@
 const ITERATIONS = 600_000, DB = 'eldoria-dashboard';
 const bytes = (t) => new TextEncoder().encode(t);
 
+export const tidy = (text) => text.normalize('NFC').trim(); // as in sync/crypto.mjs
 export async function deriveKey(pass, universe) {
-  const raw = await crypto.subtle.importKey('raw', bytes(pass), 'PBKDF2', false, ['deriveKey']);
+  const raw = await crypto.subtle.importKey('raw', bytes(tidy(pass)), 'PBKDF2', false, ['deriveKey']);
   const salt = await crypto.subtle.digest('SHA-256', bytes(`eldoria-dashboard|${universe}`));
   return crypto.subtle.deriveKey({ name: 'PBKDF2', hash: 'SHA-256', salt, iterations: ITERATIONS }, raw, { name: 'AES-GCM', length: 256 }, false, ['decrypt']);
 }

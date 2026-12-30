@@ -81,3 +81,8 @@ test('cohorts are asked in parts Roblox accepts, and empty numbers are not split
   assert.ok(asked.filter((a) => a[0] === 'DailyCohortRetention').every((a) => a[1] <= 10)); assert.ok(asked.filter((a) => a[0] === 'WeeklyCohortRetention').every((a) => a[1] <= 70));
   assert.ok(data.cohorts.daily.length > 30); assert.ok(!asked.some((a) => a[0] === 'DailyRevenue' && a[2] === 'Platform')); assert.ok(asked.some((a) => a[0] === 'Visits' && a[2] === 'Platform'));
 });
+test('spaces around the passphrase and the way accents are typed do not matter', async () => {
+  const word = 'mật khẩu rất dài của đội', file = await encrypt({ ok: 1 }, `${word.normalize('NFD')}\n`, UNIVERSE), buffer = file.buffer.slice(file.byteOffset, file.byteOffset + file.length);
+  assert.deepEqual(await open(buffer, await deriveKey(` ${word.normalize('NFC')}`, UNIVERSE)), { ok: 1 });
+  await assert.rejects(encrypt({}, `short${' '.repeat(20)}`, UNIVERSE), /16 characters/);
+});

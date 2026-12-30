@@ -22,7 +22,7 @@ h1, h2, h3, p { margin: 0; }
 .lock h1 { font-size: 24px; line-height: 1.25; }
 .lock p { color: var(--soft); }
 .lock form { display: grid; gap: 12px; }
-.lock input[type=password] { width: 100%; padding: 10px 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--card); }
+.lock form > input { width: 100%; padding: 10px 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--card); }
 .lock .error { color: var(--bad); min-height: 21px; }
 .lock .btn { justify-self: start; }
 .lock hr { width: 100%; border: 0; border-top: 1px solid var(--line); margin: 4px 0; }
