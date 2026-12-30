@@ -158,16 +158,31 @@ async function previous(url, pass) {
   } catch { return null; } // first run, or the passphrase was changed
 }
 
+// Everything that is wrong with the settings, at once. The page shows these codes in words (site/app.js, PROBLEMS).
+export async function problems({ key, pass, api = key && analytics(key) }) {
+  const found = [];
+  if (!key) found.push('no-key');
+  if (!pass) found.push('no-passphrase'); else try { checkPassphrase(pass); } catch { found.push('short-passphrase'); }
+  if (key) try { await api.query('DailyActiveUsers', 'OneDay', utcDay(Date.now()) - 7 * DAY, utcDay(Date.now())); } catch (e) {
+    if (e.status === 401) found.push('bad-key'); else if (e.status === 403) found.push('key-not-allowed'); else console.log(`::notice::key check: HTTP ${e.status} ${e.message}`);
+  }
+  return found;
+}
+
 if (import.meta.filename === process.argv[1]) {
-  const { ROBLOX_API_KEY: key, DASH_PASSPHRASE: pass, SITE_URL, INCLUDE_PLAYERS } = process.env;
-  const file = new URL('../site/data.enc', import.meta.url);
-  if (!key || !pass) {
+  const { ROBLOX_API_KEY, DASH_PASSPHRASE: pass, SITE_URL, INCLUDE_PLAYERS } = process.env;
+  const key = ROBLOX_API_KEY?.trim(), file = new URL('../site/data.enc', import.meta.url), online = SITE_URL && `${SITE_URL.replace(/\/?$/, '/')}data.enc?${Date.now()}`;
+  const wrong = await problems({ key, pass });
+  if (wrong.length) {
     if (existsSync(file)) rmSync(file);
-    console.log('::warning::ROBLOX_API_KEY or DASH_PASSPHRASE is not set: the site is published without data.');
+    console.log(`::error::Not synchronised: ${wrong.join(', ')}`);
+    // data that is already online stays online; otherwise the page itself says what is missing
+    const there = online && (await fetch(online, { method: 'HEAD' }).catch(() => null))?.ok;
+    if (there) process.exit(1);
+    writeFileSync(new URL('../site/status.json', import.meta.url), JSON.stringify({ at: Date.now(), problems: wrong }));
   } else {
-    checkPassphrase(pass);
-    const old = existsSync(file) ? await decrypt(readFileSync(file), pass, cfg.UNIVERSE).catch(() => null) : SITE_URL ? await previous(`${SITE_URL.replace(/\/?$/, '/')}data.enc?${Date.now()}`, pass) : null;
-    const data = await collect({ key: key.trim(), includePlayers: /^\s*true\s*$/i.test(INCLUDE_PLAYERS ?? ''), old: old?.universe === cfg.UNIVERSE ? old : null });
+    const old = existsSync(file) ? await decrypt(readFileSync(file), pass, cfg.UNIVERSE).catch(() => null) : online ? await previous(online, pass) : null;
+    const data = await collect({ key, includePlayers: /^\s*true\s*$/i.test(INCLUDE_PLAYERS ?? ''), old: old?.universe === cfg.UNIVERSE ? old : null });
     writeFileSync(file, await encrypt(data, pass, cfg.UNIVERSE));
     for (const s of data.status.filter((s) => !s.ok)) console.log(`::notice::${s.name}: ${s.error}`);
   }

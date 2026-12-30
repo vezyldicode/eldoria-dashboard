@@ -290,12 +290,21 @@ addEventListener('hashchange', () => { if (!m) return; const k = location.hash.s
 function start(data) { m = new Model(data); const k = location.hash.slice(1); if (pages[k]) page = k; render(); }
 
 // ------------------------------------------------------------------ door
+const PROBLEMS = {
+  'no-key': 'Chưa có ROBLOX_API_KEY trong Secrets của kho.', 'no-passphrase': 'Chưa có DASH_PASSPHRASE trong Secrets của kho.',
+  'short-passphrase': 'DASH_PASSPHRASE ngắn hơn 16 ký tự. Đặt lại mật khẩu dài hơn.',
+  'bad-key': 'Roblox không nhận khóa ROBLOX_API_KEY. Khóa bị chép thiếu, đã tắt hoặc hết hạn.',
+  'key-not-allowed': 'Khóa đúng nhưng không được xem số liệu của game này. Cần quyền universe.analytics:read cho game chính, và tài khoản tạo khóa phải có quyền xem số liệu trong nhóm.',
+};
 async function boot() {
   try { if (localStorage.theme) document.documentElement.dataset.theme = localStorage.theme; } catch { /* private window */ }
   let file = null; try { const r = await fetch('data.enc', { cache: 'no-cache' }); if (r.ok) file = await r.arrayBuffer(); } catch { /* offline */ }
   const demo = el('button', { class: 'btn', onclick: async (e) => { e.target.disabled = true; try { start(await (await fetch('demo.json')).json()); } catch { e.target.disabled = false; error.textContent = 'Không tải được dữ liệu mẫu.'; } } }, 'Xem thử với dữ liệu mẫu');
   const error = el('p', { class: 'error', role: 'alert' });
-  if (!file) return app.replaceChildren(el('div', { class: 'lock' }, el('h1', {}, 'Chưa nối dữ liệu của game'), el('p', {}, 'Trang đã chạy, nhưng chưa có khóa API của Roblox nên chưa có số thật nào.'), el('p', {}, el('a', { href: `${REPO}#cài-đặt` }, 'Các bước nối dữ liệu')), demo, error));
+  if (!file) {
+    const state = await fetch('status.json', { cache: 'no-cache' }).then((r) => (r.ok ? r.json() : null)).catch(() => null), list = (state?.problems ?? []).map((k) => PROBLEMS[k]).filter(Boolean);
+    return app.replaceChildren(el('div', { class: 'lock' }, el('h1', {}, 'Chưa nối dữ liệu của game'), list.length ? el('div', {}, el('p', {}, `Lần đồng bộ lúc ${stamp(state.at)} dừng lại vì:`), el('ul', {}, list.map((t) => el('li', {}, t)))) : el('p', {}, 'Trang đã chạy, nhưng chưa có lần đồng bộ nào xong.'), el('p', {}, el('a', { href: `${REPO}#cài-đặt` }, 'Các bước nối dữ liệu')), demo, error));
+  }
   const known = await recall(); if (known) try { return start(await open(file, known)); } catch { await forget(); }
   const pass = el('input', { type: 'password', autocomplete: 'current-password', required: true, 'aria-label': 'Mật khẩu' }), keep = el('input', { type: 'checkbox' }), go = el('button', { class: 'btn main' }, 'Mở');
   app.replaceChildren(el('div', { class: 'lock' }, el('h1', {}, 'Số liệu Eldoria RPG'), el('p', {}, 'Dữ liệu được mã hóa. Nhập mật khẩu của đội để mở.'), el('form', { onsubmit: async (e) => { e.preventDefault(); go.disabled = true; go.textContent = 'Đang mở…'; error.textContent = ''; try { const key = await deriveKey(pass.value, UNIVERSE), data = await open(file, key); if (keep.checked) await remember(key).catch(() => null); start(data); } catch { error.textContent = 'Sai mật khẩu.'; go.disabled = false; go.textContent = 'Mở'; pass.select(); } } }, pass, el('label', { class: 'check' }, keep, 'Nhớ trên máy này'), go, error), el('hr'), demo));

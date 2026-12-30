@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { collect } from '../sync/build.mjs';
+import { collect, problems } from '../sync/build.mjs';
 import { demo } from '../sync/demo.mjs';
 import { encrypt, decrypt } from '../sync/crypto.mjs';
 import { deriveKey, open } from '../site/crypto.js';
@@ -67,4 +67,11 @@ test('rates of a period are weighted, never the average of daily averages', () =
   assert.equal(m.number('session'), 30); assert.equal(m.number('arppu'), 200); assert.equal(m.number('cvr'), .01); assert.equal(m.number('dau'), 200);
   assert.ok(Math.abs(m.number('d1') - .14) < 1e-9); assert.equal(m.before('dau'), null);
   m.dim = 'Platform'; m.value = 'Phone'; assert.equal(m.number('playtime'), 30); assert.equal(m.number('revenue'), null);
+});
+test('wrong settings are all named at once', async () => {
+  const api = (status) => ({ query: async () => { if (status) throw Object.assign(new Error('x'), { status }); return []; } });
+  assert.deepEqual(await problems({ key: 'k', pass: 'short', api: api(401) }), ['short-passphrase', 'bad-key']);
+  assert.deepEqual(await problems({ key: 'k', pass: 'long enough passphrase', api: api(403) }), ['key-not-allowed']);
+  assert.deepEqual(await problems({ key: 'k', pass: 'long enough passphrase', api: api(0) }), []);
+  assert.deepEqual(await problems({}), ['no-key', 'no-passphrase']);
 });

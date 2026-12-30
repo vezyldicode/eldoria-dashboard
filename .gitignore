@@ -4,3 +4,4 @@ node_modules/
 site/data.enc
 site/data.json
 site/demo.json
+site/status.json
