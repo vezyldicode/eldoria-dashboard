@@ -1,46 +1,108 @@
 // The numbers behind the pages: what is selected, and the values of that selection. No drawing here.
-import { aggregate, playerIn, median } from './telemetry.js';
+import { aggregate, playerIn } from './telemetry.js';
 export const DAY = 864e5;
 export const MAPS = [['Eldoria', 'Eldoria Court (sảnh)', 1], ['Forest', 'Fernfall Basin', 1], ['Fernfall4', 'Lanternfen', 8], ['Fernfall3', 'Jade Stag Valley', 18], ['Suncrest2', 'Saffron Oasis', 25], ['Suncrest5', 'Starlens Crater', 29], ['Desert', 'Suncrest Pyramid', 33], ['Suncrest4', 'Suncrest 4', 33], ['Snow2', 'Frostspan Village', 39], ['Snow5', 'Mirrorfrost Lake', 45], ['Snow4', 'Winterglass Bastion', 51], ['Lava', 'Emberfall', 55]];
 const mapNames = new Map(MAPS.map(([id, name]) => [id, name]));
 export const mapName = (id) => mapNames.get(id) ?? (id === 'Unknown' ? 'Ngoài các map' : id);
 export const mapOrder = (id) => { const i = MAPS.findIndex((m) => m[0] === id); return i < 0 ? 99 : i; };
-export const DIMS = { Platform: 'Thiết bị', Country: 'Quốc gia', IsNewUser: 'Người mới / cũ', AgeGroupV2: 'Độ tuổi', Gender: 'Giới tính', OperatingSystem: 'Hệ điều hành', UserSegmentationPayerStatus: 'Đã từng chi tiền', FirstPlayAcquisitionSource: 'Nguồn lần chơi đầu' };
-const WORDS = { true: 'Người mới', false: 'Người cũ', NewUser: 'Người mới', Phone: 'Điện thoại', Computer: 'Máy tính', Tablet: 'Máy tính bảng', Male: 'Nam', Female: 'Nữ', Unknown: 'Không rõ', Source: 'Vào', Sink: 'Ra' };
+export const WEEK = ['Thứ hai', 'Thứ ba', 'Thứ tư', 'Thứ năm', 'Thứ sáu', 'Thứ bảy', 'Chủ nhật'];
+const weekday = (ms) => (new Date(ms).getUTCDay() + 6) % 7;
+
+// Filters Roblox knows (all pages with Roblox numbers) and filters from the records of the game (map, player and economy pages).
+export const DIMS = { Platform: 'Thiết bị', Country: 'Quốc gia', AgeGroupV2: 'Độ tuổi', Gender: 'Giới tính', IsNewUser: 'Người mới / cũ', OperatingSystem: 'Hệ điều hành', UserSegmentationPayerStatus: 'Đã từng chi tiền', FirstPlayAcquisitionSource: 'Nguồn lần chơi đầu' };
+export const GAME = { map: 'Map', level: 'Cấp', fresh: 'Mới / cũ', pay: 'Chi tiền', alive: 'Còn chơi / đã bỏ' };
+export const BANDS = [1, 11, 21, 31, 41, 51].map((l) => [String(l), l === 51 ? 'Cấp 51 trở lên' : `Cấp ${l}–${l + 9}`]);
+const bandOf = (l) => String(Math.min(51, Math.floor(((l ?? 1) - 1) / 10) * 10 + 1));
+const CHOICES = { level: BANDS, fresh: [['new', 'Người mới trong kỳ'], ['old', 'Đã chơi từ trước']], pay: [['yes', 'Đã từng chi tiền'], ['no', 'Chưa chi tiền']], alive: [['yes', 'Còn chơi'], ['gone', 'Đã bỏ (vắng 14 ngày)']] };
+
+const WORDS = { true: 'Người mới', false: 'Người cũ', NewUser: 'Người mới', ReturningUser: 'Người cũ', Phone: 'Điện thoại', Computer: 'Máy tính', Tablet: 'Máy tính bảng', Male: 'Nam', Female: 'Nữ', Unknown: 'Không rõ', Source: 'Vào', Sink: 'Ra' };
 const regions = new Intl.DisplayNames('vi', { type: 'region' });
 export const word = (text, dim) => { if (dim === 'Country' && /^[A-Z]{2}$/.test(text)) return regions.of(text); return WORDS[text] ?? text; };
-const isNew = (s) => /^(true|new)/i.test(s.key);
+const newKey = (k) => /^(true|new)/i.test(k);
+const isRate = (metric) => /^Forward|Rate|Fps/.test(metric);
 
 export class Model {
-  constructor(data) { this.data = data; this.dim = ''; this.value = ''; this.team = false; this.tz = 'local'; this.memo = new Map(); this.last = data.lastDay ?? Math.floor(data.generatedAt / DAY) * DAY; this.preset('30'); }
-  preset(p) { this.range = p; this.to = this.last; this.from = p === 'all' ? Math.min(this.last, data0(this)) : this.last - (Number(p) - 1) * DAY; this.memo.clear(); }
-  custom(from, to) { this.range = 'custom'; this.from = Math.min(from, to); this.to = Math.max(from, to); this.memo.clear(); }
-  get length() { return Math.round((this.to - this.from) / DAY) + 1; }
-  get days() { return Array.from({ length: this.length }, (_, i) => this.from + i * DAY); }
+  constructor(data) {
+    this.data = data; this.team = false; this.tz = 'local'; this.memo = new Map(); this.scope = 'roblox';
+    this.seg = Object.fromEntries(Object.keys(DIMS).map((k) => [k, new Set()])); this.game = Object.fromEntries(Object.keys(GAME).map((k) => [k, new Set()])); this.week = new Set();
+    this.last = data.lastDay ?? Math.floor(data.generatedAt / DAY) * DAY; this.preset('30');
+  }
+  changed() { this.memo.clear(); }
+  // Roblox is one day behind, the records of the game are not: those pages end today.
+  preset(p) {
+    const game = this.scope === 'game', last = game ? Math.floor(this.data.generatedAt / DAY) * DAY : this.last, first = game && this.data.records?.length ? Math.floor(Math.min(...this.data.records.map((r) => r.f)) * 1000 / DAY) * DAY : (this.data.series.DailyActiveUsers ?? [])[0]?.[0] ?? last;
+    this.range = p; this.to = last; this.from = p === 'all' ? Math.min(last, first) : last - (Number(p) - 1) * DAY; this.changed();
+  }
+  show(scope) { if (this.scope === scope) return; this.scope = scope; if (this.range === 'custom') this.changed(); else this.preset(this.range); }
+  custom(from, to) { this.range = 'custom'; this.from = Math.min(from, to); this.to = Math.max(from, to); this.changed(); }
+  clear() { for (const s of [...Object.values(this.seg), ...Object.values(this.game), this.week]) s.clear(); this.changed(); }
   keep(key, f) { if (!this.memo.has(key)) this.memo.set(key, f()); return this.memo.get(key); }
-  // Map day -> value; null when Roblox does not split this metric by the chosen filter
-  points(metric, dim = this.dim, value = this.value) {
-    return this.keep(`p|${metric}|${dim}|${value}`, () => {
-      if (!dim || !value) return new Map(this.data.series[metric] ?? []);
-      const split = this.data.split[metric]?.[dim];
-      return split ? new Map(split.find((s) => s.key === value)?.points ?? []) : null;
+
+  // --- which days
+  get length() { return Math.round((this.to - this.from) / DAY) + 1; } // calendar days, whatever weekdays are chosen
+  counts(ms) { return !this.week.size || this.week.has(weekday(ms)); }
+  inside(ms) { return ms >= this.from && ms < this.to + DAY && this.counts(ms); }
+  daysOf(shift = 0) { return this.keep(`days|${shift}`, () => Array.from({ length: this.length }, (_, i) => this.from + i * DAY - shift).filter((d) => this.counts(d))); }
+  get days() { return this.daysOf(); }
+  get back() { return this.length * DAY; }
+  get comparable() { const first = this.active.length > 1 ? this.data.cube?.from ?? Infinity : this.data.start; return this.from - this.back >= Math.floor(first / DAY) * DAY; }
+
+  // --- which players (Roblox): inside one filter any of the chosen values, between filters all of them
+  get active() { return this.scope === 'roblox' ? Object.entries(this.seg).filter(([, s]) => s.size) : []; }
+  get filtered() { return this.active.length > 0; }
+  get text() { return this.active.map(([d, s]) => `${DIMS[d]}: ${[...s].map((v) => word(v, d)).join(', ')}`).join('; '); }
+  options(dim) { const list = this.data.split.DailyActiveUsers?.[dim] ?? []; return list.map((s) => [s.key, word(s.label, dim)]); }
+  // why a number is missing under the chosen filters
+  get why() {
+    const dims = this.active.map(([d]) => d), can = this.data.cube?.dims.DailyActiveUsers;
+    if (dims.length < 2) return 'split';
+    if (!can) return 'no-cube';
+    return dims.some((d) => !can.includes(d)) ? 'not-together' : 'split';
+  }
+  cubeRows(metric, active) {
+    const dims = this.data.cube?.dims[metric]; if (!dims || active.some(([d]) => !dims.includes(d))) return null;
+    const test = active.map(([d, s]) => [dims.indexOf(d), s]);
+    return this.data.cube.rows[metric].filter(([k]) => test.every(([i, s]) => s.has(k[i])));
+  }
+  // Map day -> value; null when Roblox does not split this metric by the chosen filters
+  points(metric) { return this.keep(`p|${metric}`, () => this.pointsFor(metric, this.active)); }
+  pointsFor(metric, active) {
+    if (!active.length) return new Map(this.data.series[metric] ?? []);
+    let parts; // [[weight key, points]]
+    if (active.length === 1) {
+      const [dim, set] = active[0], split = this.data.split[metric]?.[dim]; if (!split) return this.data.series[metric]?.some((p) => p[1]) || !(metric in this.data.series) ? null : new Map();
+      const people = new Map((this.data.split.DailyActiveUsers?.[dim] ?? []).map((s) => [s.key, new Map(s.points)]));
+      parts = split.filter((s) => set.has(s.key)).map((s) => [people.get(s.key), s.points]);
+    } else {
+      const rows = this.cubeRows(metric, active); if (!rows) return metric in this.data.series && !this.data.series[metric].some((p) => p[1]) ? new Map() : null;
+      const dims = this.data.cube.dims[metric], all = isRate(metric) ? this.data.cube.dims.DailyActiveUsers : null, at = all && dims.map((d) => all.indexOf(d)), fresh = all?.indexOf('IsNewUser') ?? -1, people = new Map();
+      if (all) for (const [k, p] of this.data.cube.rows.DailyActiveUsers) { if (fresh >= 0 && !newKey(k[fresh])) continue; const id = at.map((i) => k[i]).join('|'), sum = people.get(id) ?? people.set(id, new Map()).get(id); for (const [t, v] of p) sum.set(t, (sum.get(t) ?? 0) + v); }
+      parts = rows.map(([k, p]) => [people.get(k.join('|')), p]);
+    }
+    const top = new Map(), all = new Map();
+    for (const [people, points] of parts) for (const [t, v] of points) { const w = isRate(metric) && parts.length > 1 ? people?.get(t) ?? 0 : 1; top.set(t, (top.get(t) ?? 0) + v * w); all.set(t, (all.get(t) ?? 0) + w); }
+    return isRate(metric) ? new Map([...top].filter(([t]) => all.get(t)).map(([t, v]) => [t, v / all.get(t)])) : top;
+  }
+  line(metric, days = this.days) { const p = this.points(metric); return p && days.map((d) => p.get(d) ?? null); }
+  values(metric, shift) { const p = this.points(metric); return p && this.daysOf(shift).map((d) => p.get(d)).filter((v) => v != null); }
+  count(metric, shift = 0) { const v = this.values(metric, shift); return v?.length ? v.reduce((a, b) => a + b, 0) : null; }
+  mean(metric, shift = 0) { const v = this.values(metric, shift); return v?.length ? v.reduce((a, b) => a + b, 0) / v.length : null; }
+  // new players under the same filters
+  get newPoints() {
+    return this.keep('new', () => {
+      const chosen = this.seg.IsNewUser, active = this.active.filter(([d]) => d !== 'IsNewUser'), keys = this.options('IsNewUser').map(([k]) => k).filter(newKey);
+      if (!keys.length || (this.scope === 'roblox' && chosen.size && !keys.some((k) => chosen.has(k)))) return keys.length ? new Map() : null;
+      return this.pointsFor('DailyActiveUsers', [...active, ['IsNewUser', new Set(keys)]]);
     });
   }
-  line(metric, days = this.days, gap = null) { const p = this.points(metric); return p && days.map((d) => p.get(d) ?? gap); }
-  count(metric, shift = 0) { const p = this.points(metric); if (!p) return null; let n = 0, any = false; for (const d of this.days) { const v = p.get(d - shift); if (v != null) { n += v; any = true; } } return any ? n : null; }
-  // the days of the period that Roblox has finished (its first and last day are often still empty)
-  filled(shift = 0) { const p = this.points('DailyActiveUsers'); return p ? this.days.filter((d) => p.has(d - shift)).length : 0; }
-  mean(metric, shift = 0) { const p = this.points(metric); if (!p) return null; const v = this.days.map((d) => p.get(d - shift)).filter((x) => x != null); return v.length ? v.reduce((a, b) => a + b, 0) / v.length : null; }
-  get back() { return this.length * DAY; }
-  get comparable() { return this.from - this.back >= Math.floor(this.data.start / DAY) * DAY; }
-  fresh(shift = 0) { const s = this.data.split.DailyActiveUsers?.IsNewUser?.find(isNew); if (!s || (this.dim && this.dim !== 'IsNewUser')) return null; const p = this.keep('fresh', () => new Map(s.points)); return this.days.map((d) => p.get(d - shift) ?? 0); }
+  fresh(shift = 0) { const p = this.newPoints; return p && this.daysOf(shift).map((d) => p.get(d) ?? 0); }
   // D7 of last week does not exist yet. So retention looks at the newest period of the same length that is already known.
-  cohortDays(metric) { const p = this.points(metric), known = p ? [...p.keys()].filter((d) => d <= this.to) : [], end = known.length ? Math.max(...known) : this.to; return this.days.map((d) => d - (this.to - end)); }
+  cohortDays(metric) { const p = this.points(metric), known = p ? [...p.keys()].filter((d) => d <= this.to) : [], end = known.length ? Math.max(...known) : this.to; return Array.from({ length: this.length }, (_, i) => this.from + i * DAY - (this.to - end)).filter((d) => this.counts(d)); }
   // retention of a period: every day counts as much as it had new players
   retention(metric, shift = 0) {
     const p = this.points(metric); if (!p) return null;
-    const s = !this.dim && this.data.split.DailyActiveUsers?.IsNewUser?.find(isNew), w = s && this.keep('fresh', () => new Map(s.points));
-    let top = 0, all = 0; for (const day of this.cohortDays(metric)) { const d = day - shift, v = p.get(d); if (v == null) continue; const n = w ? w.get(d) ?? 0 : 1; top += v * n; all += n; }
+    const w = this.newPoints; let top = 0, all = 0;
+    for (const day of this.cohortDays(metric)) { const d = day - shift, v = p.get(d); if (v == null) continue; const n = w?.size ? w.get(d) ?? 0 : 1; top += v * n; all += n; }
     return all ? top / all : null;
   }
   number(name, shift = 0) {
@@ -61,31 +123,37 @@ export class Model {
     }
   }
   before(name) { return this.comparable ? this.number(name, this.back) : null; }
-  unique(metric, part = 'now') { return this.dim ? null : this.data.windows[this.range]?.[part]?.[metric] ?? null; }
+  unique(metric, part = 'now') { return this.filtered || this.week.size ? null : this.data.windows[this.range]?.[part]?.[metric] ?? null; }
   bench(metric) { return this.data.bench[metric] ?? null; }
   split(list) { return (list ?? []).map((s) => { const p = new Map(s.points); return { ...s, map: p, total: this.days.reduce((n, d) => n + (p.get(d) ?? 0), 0) }; }).filter((s) => s.total > 0).sort((a, b) => b.total - a.total); }
 
-  // --- from the records of the game itself
-  get records() { return this.data.records?.filter((p) => this.team || !p.ad) ?? null; }
+  // --- which players (records of the game itself)
+  get gameActive() { return this.scope === 'game' ? Object.entries(this.game).filter(([, s]) => s.size) : []; }
+  choices(field) { return field === 'map' ? [...new Set((this.data.records ?? []).flatMap((p) => Object.keys(p.mp ?? {})))].sort((a, b) => mapOrder(a) - mapOrder(b)).map((id) => [id, mapName(id)]) : CHOICES[field]; }
+  get records() {
+    if (!this.data.records) return null;
+    return this.keep('records', () => {
+      const f = Object.fromEntries(this.gameActive), now = this.data.generatedAt;
+      return this.data.records.filter((p) => (this.team || !p.ad) && (!f.level || f.level.has(bandOf(p.lv))) && (!f.fresh || f.fresh.has(p.f * 1000 >= this.from && p.f * 1000 < this.to + DAY ? 'new' : 'old')) && (!f.pay || f.pay.has(p.b?.length ? 'yes' : 'no')) && (!f.alive || f.alive.has(now - p.l * 1000 > 14 * DAY ? 'gone' : 'yes')));
+    });
+  }
+  get only() { return { keep: (day) => this.counts(day * DAY), maps: this.scope === 'game' && this.game.map.size ? this.game.map : null }; }
   get telemetry() {
-    return this.keep(`t|${this.team}`, () => {
-      if (this.records) return { ...aggregate(this.records, this.from / DAY, this.to / DAY, { now: this.data.generatedAt / 1000 }), exact: true };
+    return this.keep('telemetry', () => {
+      if (this.records) return { ...aggregate(this.records, this.from / DAY, this.to / DAY, { now: this.data.generatedAt / 1000, ...this.only }), exact: true };
       const all = this.data.telemetry; if (!all) return null;
       const key = Object.keys(all).map(Number).sort((a, b) => Math.abs(a - this.length) - Math.abs(b - this.length))[0];
       return { ...all[key], exact: key === this.length };
     });
   }
-  people() { return this.keep(`people|${this.team}`, () => (this.records ?? []).map((p) => playerIn(p, this.from / DAY, this.to / DAY))); }
+  people() { return this.keep('people', () => (this.records ?? []).map((p) => playerIn(p, this.from / DAY, this.to / DAY, this.only))); }
   // average players online per weekday (Monday first) and hour, in the chosen time zone
   rhythm() {
     return this.keep(`rhythm|${this.tz}`, () => {
-      const total = Array.from({ length: 7 }, () => Array(24).fill(0)), n = Array.from({ length: 7 }, () => Array(24).fill(0));
-      const source = this.data.hourly.online ?? [];
-      const inside = source.filter(([t]) => t >= this.from && t < this.to + DAY);
-      for (const [t, v] of inside) { const d = new Date(t), utc = this.tz === 'utc', w = ((utc ? d.getUTCDay() : d.getDay()) + 6) % 7, h = utc ? d.getUTCHours() : d.getHours(); total[w][h] += v; n[w][h]++; }
+      const total = Array.from({ length: 7 }, () => Array(24).fill(0)), n = Array.from({ length: 7 }, () => Array(24).fill(0)), utc = this.tz === 'utc';
+      const inside = (this.data.hourly.online ?? []).filter(([t]) => this.inside(t));
+      for (const [t, v] of inside) { const d = new Date(t), w = ((utc ? d.getUTCDay() : d.getDay()) + 6) % 7, h = utc ? d.getUTCHours() : d.getHours(); total[w][h] += v; n[w][h]++; }
       return inside.length ? { values: total.map((r, y) => r.map((v, x) => (n[y][x] ? v / n[y][x] : null))), days: Math.round(inside.length / 24) } : null;
     });
   }
 }
-const data0 = (m) => Math.min(...['DailyActiveUsers'].flatMap((k) => (m.data.series[k] ?? []).slice(0, 1).map((p) => p[0])), m.last);
-export { median };

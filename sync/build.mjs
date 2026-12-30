@@ -46,8 +46,9 @@ export async function collect({ key, includePlayers = false, old = null, now = D
   for (const m of [...cfg.BASE, ...cfg.RETENTION].filter(has)) for (const dim of cfg.DIMENSIONS) {
     if (cfg.NO_ACQUISITION.has(m) && /Acquisition|IsNewUser/.test(dim)) continue;
     if (/^Forward/.test(m) && dim === 'IsNewUser') continue; // retention is about new players only
-    run(`${m} / ${dim}`, () => api.query(m, 'OneDay', start, end, { breakdown: [dim] }), []).then((r) => { (data.split[m] ??= {})[dim] = pack(r, dim, dim === 'Country' ? 25 : 12); });
+    run(`${m} / ${dim}`, () => api.query(m, 'OneDay', start, end, { breakdown: [dim] }), []).then((r) => { (data.split[m] ??= {})[dim] = pack(r, dim, dim === 'Country' ? 80 : 20); });
   }
+  if (has('DailyActiveUsers')) run('Combined filters', () => combined(api, start, end, has), null).then((r) => { if (r) data.cube = r; });
   run('DailyRevenue / RevenueSource', () => api.query('DailyRevenue', 'OneDay', start, end, { breakdown: ['RevenueSource'] }), []).then((r) => { data.revenueSource = pack(r, 'RevenueSource'); });
   run('Robux by product', () => api.query('ItemMonetizationRevenue', 'OneDay', start, end, { breakdown: ['ProductKey'] }), []).then((r) => { data.products = pack(r, 'ProductKey', 40); });
   run('DailyActiveUsers / AcquisitionSource', () => api.query('DailyActiveUsers', 'OneDay', start, end, { breakdown: ['AcquisitionSource'] }), []).then((r) => { data.acquisition = pack(r, 'AcquisitionSource'); });
@@ -107,6 +108,18 @@ export async function collect({ key, includePlayers = false, old = null, now = D
   return data;
 }
 
+// Every combination of the filters: { from, dims: {metric: [..]}, rows: {metric: [[[values], points]]} }
+export async function combined(api, start, end, has = () => true) {
+  const from = Math.max(start, end - cfg.CUBE_DAYS * DAY), out = { from, dims: {}, rows: {} };
+  const ask = async (m, dims) => { const rows = new Map(); for (let to = end; to > from; to -= 30 * DAY) for (const s of await api.query(m, 'OneDay', Math.max(from, to - 30 * DAY), to, { breakdown: dims })) { const k = dims.map((d) => String(s.by[d] ?? '?')), id = k.join('|'); if (!rows.has(id)) rows.set(id, [k, []]); rows.get(id)[1].push(...s.points.filter((p) => p[1])); } out.dims[m] = dims; out.rows[m] = [...rows.values()].filter((r) => r[1].length); };
+  let dims = null, why;
+  for (const list of cfg.CUBE) try { await ask('DailyActiveUsers', list); dims = list; break; } catch (e) { if (e.status === 401 || e.status === 403) throw e; why = e; }
+  if (!dims) throw why;
+  const rest = dims.filter((d) => d !== 'IsNewUser');
+  for (const m of [...cfg.BASE.slice(1), ...cfg.RETENTION].filter(has)) try { await ask(m, cfg.NO_ACQUISITION.has(m) || /^Forward/.test(m) ? rest : dims); } catch { delete out.dims[m]; delete out.rows[m]; }
+  return out;
+}
+
 const pack = (series, dim, most = 12) => series.map((s) => ({ key: String(s.by[dim] ?? '?'), label: String(s.label[dim] ?? s.by[dim] ?? '?'), points: s.points.filter((p) => p[1]) }))
   .filter((s) => s.points.length).sort((a, b) => b.points.reduce((n, p) => n + p[1], 0) - a.points.reduce((n, p) => n + p[1], 0)).slice(0, most);
 const totals = (series, dim) => series.map((s) => ({ key: String(s.by[dim]), value: s.points[0]?.[1] ?? 0 }));
@@ -142,7 +155,7 @@ async function players(data, { store, old, nameOf, ask, now, includePlayers }) {
     }
     return [];
   }, []);
-  data.playerSync = { known: list.length, loaded: records.length, waiting }; // not logged: the logs of a public repository are public
+  data.playerSync = { known: list.length, loaded: records.length, waiting, team: records.filter((p) => p.ad).length, newest: list[0]?.seen ?? null }; // not logged: the logs of a public repository are public
   if (includePlayers) {
     const missing = records.filter((p) => !p.name).map((p) => p.id);
     const known = await nameOf(missing);

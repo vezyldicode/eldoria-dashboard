@@ -23,6 +23,11 @@ export const SEEN = 'TelemetrySeen_v1';
 // Filters of the dashboard. key = the name Roblox uses.
 export const DIMENSIONS = ['Platform', 'Country', 'IsNewUser', 'AgeGroupV2', 'Gender', 'OperatingSystem', 'UserSegmentationPayerStatus', 'FirstPlayAcquisitionSource'];
 
+// These can be combined with each other ("phones in Vietnam"). Roblox decides how many it accepts at once, so the longest list that
+// works is used. Only the last CUBE_DAYS, asked in parts: the answer has one line per combination.
+export const CUBE = [['Platform', 'Country', 'AgeGroupV2', 'Gender', 'IsNewUser'], ['Platform', 'Country', 'AgeGroupV2', 'IsNewUser'], ['Platform', 'Country', 'IsNewUser'], ['Platform', 'Country']];
+export const CUBE_DAYS = 90;
+
 // Base numbers that can be added up. Every rate on the dashboard is worked out from these, so it stays right for any range.
 export const BASE = ['DailyActiveUsers', 'TotalPlayTimeHours', 'Visits', 'DailyRevenue', 'PayingUsers'];
 export const RETENTION = ['ForwardD1Retention', 'ForwardD7Retention', 'ForwardD30Retention'];

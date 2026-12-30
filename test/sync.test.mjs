@@ -66,7 +66,7 @@ test('rates of a period are weighted, never the average of daily averages', () =
   m.custom(t, t + DAY);
   assert.equal(m.number('session'), 30); assert.equal(m.number('arppu'), 200); assert.equal(m.number('cvr'), .01); assert.equal(m.number('dau'), 200);
   assert.ok(Math.abs(m.number('d1') - .14) < 1e-9); assert.equal(m.before('dau'), null);
-  m.dim = 'Platform'; m.value = 'Phone'; assert.equal(m.number('playtime'), 30); assert.equal(m.number('revenue'), null);
+  m.seg.Platform.add('Phone'); m.changed(); assert.equal(m.number('playtime'), 30); assert.equal(m.number('revenue'), null); assert.equal(m.why, 'split');
 });
 test('wrong settings are all named at once', async () => {
   const api = (status) => ({ query: async () => { if (status) throw Object.assign(new Error('x'), { status }); return []; } });
@@ -85,4 +85,44 @@ test('spaces around the passphrase and the way accents are typed do not matter',
   const word = 'mật khẩu rất dài của đội', file = await encrypt({ ok: 1 }, `${word.normalize('NFD')}\n`, UNIVERSE), buffer = file.buffer.slice(file.byteOffset, file.byteOffset + file.length);
   assert.deepEqual(await open(buffer, await deriveKey(` ${word.normalize('NFC')}`, UNIVERSE)), { ok: 1 });
   await assert.rejects(encrypt({}, `short${' '.repeat(20)}`, UNIVERSE), /16 characters/);
+});
+
+const t0 = 1000 * DAY; // a Sunday or not does not matter, weekdays are worked out below
+const small = () => new Model({ generatedAt: t0 + 2 * DAY, lastDay: t0 + DAY, start: t0 - 10 * DAY, windows: { 30: { now: { DailyActiveUsers: 9 } } }, bench: {}, hourly: {},
+  series: { DailyActiveUsers: [[t0, 100], [t0 + DAY, 100]], ForwardD1Retention: [[t0, .2]], Visits: [], PeakConcurrentPlayers: [[t0, 5]] },
+  split: { DailyActiveUsers: { Country: [{ key: 'VN', label: 'VN', points: [[t0, 30], [t0 + DAY, 10]] }, { key: 'US', label: 'US', points: [[t0, 50], [t0 + DAY, 20]] }, { key: 'DE', label: 'DE', points: [[t0, 5]] }], IsNewUser: [{ key: 'true', label: 'true', points: [[t0, 40]] }] },
+    ForwardD1Retention: { Country: [{ key: 'VN', points: [[t0, .5]] }, { key: 'US', points: [[t0, .1]] }] } },
+  cube: { from: t0, dims: { DailyActiveUsers: ['Platform', 'Country', 'IsNewUser'], ForwardD1Retention: ['Platform', 'Country'] },
+    rows: { DailyActiveUsers: [[['Phone', 'VN', 'true'], [[t0, 10]]], [['Phone', 'VN', 'false'], [[t0, 6]]], [['Phone', 'US', 'true'], [[t0, 30]]], [['Computer', 'VN', 'true'], [[t0, 2]]]], ForwardD1Retention: [[['Phone', 'VN'], [[t0, .5]]], [['Phone', 'US'], [[t0, .1]]], [['Computer', 'VN'], [[t0, .9]]]] } } });
+const pick = (m, o) => { for (const [d, v] of Object.entries(o)) for (const x of v) (m.seg[d] ?? m.game[d]).add(x); m.changed(); return m; };
+
+test('several values of one filter add up, rates by their number of players', () => {
+  const m = small(); m.custom(t0, t0 + DAY); pick(m, { Country: ['VN', 'US'] });
+  assert.equal(m.count('DailyActiveUsers'), 110); assert.ok(Math.abs(m.points('ForwardD1Retention').get(t0) - (.5 * 30 + .1 * 50) / 80) < 1e-9);
+  assert.equal(m.unique('DailyActiveUsers'), null); assert.equal(m.count('PeakConcurrentPlayers'), null); assert.equal(m.points('Visits').size, 0);
+});
+test('several filters at once must all fit', () => {
+  const m = small(); m.custom(t0, t0); pick(m, { Platform: ['Phone'], Country: ['VN', 'US'] });
+  assert.equal(m.count('DailyActiveUsers'), 46); assert.equal(m.number('new'), 40); assert.ok(Math.abs(m.number('d1') - (.5 * 10 + .1 * 30) / 40) < 1e-9);
+  assert.equal(m.comparable, false); pick(m, { IsNewUser: ['false'] }); assert.equal(m.count('DailyActiveUsers'), 6); assert.equal(m.number('new'), 0);
+  pick(m, { Gender: ['Male'] }); assert.equal(m.count('DailyActiveUsers'), null); assert.equal(m.why, 'not-together');
+});
+test('weekdays filter both periods; clear removes everything', () => {
+  const m = small(); m.custom(t0, t0 + DAY); const all = m.count('DailyActiveUsers'); m.week.add((new Date(t0).getUTCDay() + 6) % 7); m.changed();
+  assert.equal(m.days.length, 1); assert.equal(m.count('DailyActiveUsers'), 100); assert.equal(all, 200); assert.equal(m.unique('DailyActiveUsers'), null); m.clear(); assert.equal(m.count('DailyActiveUsers'), 200);
+});
+test('filters of the game: map, level, new, paid; only on the pages that show them', () => {
+  const m = new Model({ generatedAt: at(D + 2) * 1000, lastDay: (D + 1) * DAY, start: 0, windows: {}, bench: {}, hourly: {}, series: {}, split: {}, records: people }); m.custom(D * DAY, (D + 1) * DAY);
+  pick(m, { map: ['Eldoria'] }); assert.equal(m.telemetry.players, 2); m.scope = 'game'; m.changed();
+  assert.deepEqual([m.telemetry.players, m.telemetry.seconds, m.telemetry.deaths, m.telemetry.maps.length], [1, 600, 0, 1]);
+  m.clear(); pick(m, { map: ['Forest'], pay: ['yes'] }); assert.equal(m.telemetry.seconds, 3600); m.clear(); pick(m, { pay: ['no'], level: ['1'] }); assert.deepEqual(m.people().map((p) => p.id), [2]);
+  m.clear(); pick(m, { fresh: ['old'] }); assert.equal(m.telemetry.players, 0);
+});
+test('pages with records of the game reach today, Roblox pages end with its last finished day', () => {
+  const m = new Model({ generatedAt: at(D + 2, 9) * 1000, lastDay: (D + 1) * DAY, start: 0, windows: {}, bench: {}, hourly: {}, series: {}, split: {}, records: people });
+  assert.equal(m.to, (D + 1) * DAY); m.show('game'); assert.equal(m.to, (D + 2) * DAY); assert.equal(m.length, 30); m.preset('all'); assert.equal(m.from, D * DAY); m.show('roblox'); assert.equal(m.to, (D + 1) * DAY);
+});
+test('fewer dimensions are asked when Roblox refuses the big question', async () => {
+  const data = await collect(setup()); assert.deepEqual(data.cube.dims.DailyActiveUsers, ['Platform', 'Country', 'AgeGroupV2', 'IsNewUser']); assert.deepEqual(data.cube.dims.DailyRevenue, ['Platform', 'Country', 'AgeGroupV2']);
+  assert.ok(data.status.find((s) => s.name === 'Combined filters').ok);
 });

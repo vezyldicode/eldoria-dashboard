@@ -77,6 +77,12 @@ export function demo({ now = Date.UTC(2026, 11, 30, 15), length = 120, count = 2
         return b[metric] == null ? null : /Hours/.test(metric) ? b[metric] : Math.round(b[metric]);
       };
       if (!dim) return [one(line(plain))];
+      if (breakdown.length > 1) { // independent shares are good enough for invented numbers
+        const parts = breakdown.map((d) => Object.entries(d === 'IsNewUser' ? { true: .42, false: .58 } : SPLIT[d])), out = [];
+        const walk = (i, by, share, tilt) => { if (i === parts.length) return out.push(one(line((d) => { const v = plain(d); return v == null ? null : /^Forward/.test(metric) ? v * tilt : Math.round(v * share); }), by)); for (const [k, x] of parts[i]) walk(i + 1, { ...by, [breakdown[i]]: k }, share * x, tilt * (TILT[k] ?? 1)); };
+        if (breakdown.length > 4) throw Object.assign(new Error('The query exceeded the data point budget'), { status: 429 });
+        walk(0, {}, 1, 1); return out;
+      }
       if (dim === 'IsNewUser') return [['true', (b) => b.fresh / b.DailyActiveUsers], ['false', (b) => 1 - b.fresh / b.DailyActiveUsers]].map(([k, f]) => one(line((d) => Math.round(base[d][metric] * f(base[d]))), { IsNewUser: k }));
       return Object.entries(SPLIT[dim]).map(([k, share]) => one(line((d) => { const v = plain(d); return v == null ? null : /^Forward|Rate|Fps/.test(metric) ? v * (TILT[k] ?? 1) : metric === 'TotalPlayTimeHours' ? v * share : Math.round(around(v * share, .06)); }), { [dim]: k }));
     },

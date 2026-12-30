@@ -77,5 +77,5 @@ npm run serve     # http://localhost:4173
 
 - Roblox tính ngày theo UTC và xong sau khoảng một ngày, nên không có số “hôm nay”.
 - Số theo giờ và số hiệu năng Roblox chỉ giữ 28 ngày. Trang này cộng dồn thêm từ ngày đầu đồng bộ; đổi mật khẩu thì phần cộng dồn đó bắt đầu lại.
-- Không lọc được hai điều kiện cùng lúc (ví dụ “Việt Nam” và “điện thoại”).
+- Trong một bộ lọc chọn được nhiều mục. Kết hợp nhiều bộ lọc với nhau (ví dụ “Việt Nam” và “điện thoại”) chỉ có cho thiết bị, quốc gia, độ tuổi, giới tính, người mới hoặc cũ, và chỉ trong 90 ngày gần nhất.
 - Mỗi lần đồng bộ đọc tối đa 1.500 hồ sơ, 100 hồ sơ một phút, vì giới hạn này dùng chung với việc lưu tiến trình của người chơi.
