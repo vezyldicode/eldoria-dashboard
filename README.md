@@ -35,6 +35,7 @@ Mở địa chỉ vừa in ra **ngay**, nhập mã thiết lập, chọn tên v�
 2. Dán toàn bộ [`game/Telemetry.server.luau`](game/Telemetry.server.luau) vào, rồi publish.
 
 Cách nhanh: kéo file [`game/Telemetry.rbxmx`](game/Telemetry.rbxmx) thả vào `ServerScriptService`. Script chỉ ghi trên server thật của các game trong bảng `GAMES` ở đầu file (game chính và Dev Server, mỗi game một kho riêng); trong Studio nó tự tắt.
+2. chạy đồng bộ ngay: `gh workflow run deploy.yml -R vezyldicode/eldoria-dashboard`
 
 ### 5. Xóa dữ liệu theo yêu cầu của người chơi
 
