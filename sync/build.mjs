@@ -167,7 +167,7 @@ if (import.meta.filename === process.argv[1]) {
   } else {
     checkPassphrase(pass);
     const old = existsSync(file) ? await decrypt(readFileSync(file), pass, cfg.UNIVERSE).catch(() => null) : SITE_URL ? await previous(`${SITE_URL.replace(/\/?$/, '/')}data.enc?${Date.now()}`, pass) : null;
-    const data = await collect({ key: key.trim(), includePlayers: INCLUDE_PLAYERS === 'true', old: old?.universe === cfg.UNIVERSE ? old : null });
+    const data = await collect({ key: key.trim(), includePlayers: /^\s*true\s*$/i.test(INCLUDE_PLAYERS ?? ''), old: old?.universe === cfg.UNIVERSE ? old : null });
     writeFileSync(file, await encrypt(data, pass, cfg.UNIVERSE));
     for (const s of data.status.filter((s) => !s.ok)) console.log(`::notice::${s.name}: ${s.error}`);
   }

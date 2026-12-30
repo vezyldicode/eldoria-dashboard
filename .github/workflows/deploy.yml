@@ -38,7 +38,7 @@ jobs:
         env:
           ROBLOX_API_KEY: ${{ secrets.ROBLOX_API_KEY }}
           DASH_PASSPHRASE: ${{ secrets.DASH_PASSPHRASE }}
-          INCLUDE_PLAYERS: ${{ vars.INCLUDE_PLAYERS }}
+          INCLUDE_PLAYERS: ${{ vars.INCLUDE_PLAYERS || secrets.INCLUDE_PLAYERS }} # either place works
           SITE_URL: ${{ steps.pages.outputs.base_url }}
         run: node sync/build.mjs
       # The data is never committed: it exists only in the published site, so a player erased by Roblox leaves no trace in the history.
