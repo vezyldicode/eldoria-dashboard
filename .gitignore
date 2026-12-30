@@ -1,0 +1,6 @@
+node_modules/
+.env
+# never commit data: the workflow puts it straight into the Pages artifact
+site/data.enc
+site/data.json
+site/demo.json

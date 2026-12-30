@@ -1,0 +1,38 @@
+// Everything that is particular to this game.
+export const UNIVERSE = Number(process.env.UNIVERSE_ID || 10793965798);
+export const GAME = 'Eldoria RPG';
+
+// How long the history goes back at most. Roblox keeps 4 years, its performance numbers only 28 days.
+export const HISTORY_DAYS = 400;
+export const PERF_DAYS = 28;
+
+// The quick ranges of the date filter. For these Roblox itself counts different people (nobody counted twice).
+export const WINDOWS = [1, 7, 30, 90];
+
+// Data store reads share one limit with the running game (300 + 40 x players online a minute, for the whole game).
+// Staying well below it keeps the players' own saves safe.
+export const STORE_READS_PER_MIN = 100;
+export const MAX_PLAYER_READS = 1500; // per run; the rest follows in the next run
+export const MAX_PLAYERS = 5000;      // the most recently active ones
+export const STORE = 'Telemetry_v1';
+export const SEEN = 'TelemetrySeen_v1';
+
+// Filters of the dashboard. key = the name Roblox uses.
+export const DIMENSIONS = ['Platform', 'Country', 'IsNewUser', 'AgeGroupV2', 'Gender', 'OperatingSystem', 'UserSegmentationPayerStatus', 'FirstPlayAcquisitionSource'];
+
+// Base numbers that can be added up. Every rate on the dashboard is worked out from these, so it stays right for any range.
+export const BASE = ['DailyActiveUsers', 'TotalPlayTimeHours', 'Visits', 'DailyRevenue', 'PayingUsers'];
+export const RETENTION = ['ForwardD1Retention', 'ForwardD7Retention', 'ForwardD30Retention'];
+export const NO_ACQUISITION = new Set(['DailyRevenue', 'PayingUsers']); // Roblox does not split these by source
+
+export const PLAIN = ['AverageSessionLengthMinutes', 'AveragePlayTimeMinutesPerDAU', 'MonthlyActiveUsers', 'DauMauStickiness',
+  'AverageRevenuePerPayingUser', 'AverageRevenuePerUser', 'PayingUsersCVR',
+  'UniqueUsersWithImpressions', 'UniqueUsersWithClicks', 'UniqueUsersWithPlaySessions', 'QualifiedUniqueUsersWithPlaySessions',
+  'ImpressionCVR', 'ClickCVR', 'QualifiedEndToEndCVR', 'RFYDuration0To60', 'RFYDuration61To180', 'TotalAbuseReports'];
+
+export const PERF = ['ClientCrashRate15m', 'ClientFpsAvg', 'ClientMemoryUsagePercentageAvg', 'ServerFrameRateAvg', 'ServerCrashCount', 'PeakConcurrentPlayers'];
+
+export const BENCH = ['ForwardD1Retention', 'ForwardD7Retention', 'ForwardD30Retention', 'AverageSessionLengthMinutes', 'AveragePlayTimeMinutesPerDAU',
+  'DauMauStickiness', 'PayingUsersCVR', 'AverageRevenuePerPayingUser', 'AverageRevenuePerUser', 'ClientCrashRate15m', 'ClientFpsAvg'];
+
+export const CURRENCIES = ['Gold', 'Gems'];

@@ -1,0 +1,55 @@
+name: Dashboard
+
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: '23 * * * *' # every hour; Roblox itself finishes a day about one day later
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+  actions: write # only for the last step
+
+concurrency:
+  group: dashboard
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - run: node --test
+      - run: node sync/demo.mjs
+      - id: pages
+        uses: actions/configure-pages@v6
+      - name: Collect and encrypt
+        env:
+          ROBLOX_API_KEY: ${{ secrets.ROBLOX_API_KEY }}
+          DASH_PASSPHRASE: ${{ secrets.DASH_PASSPHRASE }}
+          INCLUDE_PLAYERS: ${{ vars.INCLUDE_PLAYERS }}
+          SITE_URL: ${{ steps.pages.outputs.base_url }}
+        run: node sync/build.mjs
+      # The data is never committed: it exists only in the published site, so a player erased by Roblox leaves no trace in the history.
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: site
+          retention-days: 1
+      - id: deploy
+        uses: actions/deploy-pages@v5
+      # GitHub switches scheduled workflows of public repositories off after 60 days without a commit.
+      - name: Keep the schedule on
+        if: github.event_name == 'schedule'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X PUT "repos/${GITHUB_REPOSITORY}/actions/workflows/deploy.yml/enable"
