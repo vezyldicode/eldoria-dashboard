@@ -26,7 +26,7 @@ export async function collect({ key, includePlayers = false, old = null, now = D
   const info = await pub();
   const end = utcDay(now) + DAY;
   const start = Math.max(end - cfg.HISTORY_DAYS * DAY, info?.created ? utcDay(Date.parse(info.created)) : 0);
-  const data = { v: 1, universe: cfg.UNIVERSE, game: cfg.GAME, generatedAt: now, start, public: info, series: {}, split: {}, windows: {}, bench: {}, hourly: {}, cohorts: {}, economy: {}, custom: {}, funnels: [], includePlayers, status };
+  const data = { v: 1, universe: cfg.UNIVERSE, game: cfg.GAME, generatedAt: now, start, public: info || null, series: {}, split: {}, windows: {}, bench: {}, hourly: {}, cohorts: {}, economy: {}, custom: {}, funnels: [], includePlayers, status };
   const flat = (series) => series[0]?.points ?? [];
   const jobs = [];
   const run = (...args) => { const p = ask(...args); jobs.push(p); return p; };

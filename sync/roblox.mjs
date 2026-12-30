@@ -105,7 +105,8 @@ export async function publicInfo() {
   const get = async (url) => { try { const r = await fetch(url, { signal: AbortSignal.timeout(20_000) }); return r.ok ? await r.json() : null; } catch { return null; } };
   const [game, votes] = await Promise.all([get(`https://games.roblox.com/v1/games?universeIds=${UNIVERSE}`), get(`https://games.roblox.com/v1/games/votes?universeIds=${UNIVERSE}`)]);
   const g = game?.data?.[0], v = votes?.data?.[0];
-  return g && { name: g.name, visits: g.visits, favorites: g.favoritedCount, playing: g.playing, updated: g.updated, created: g.created, up: v?.upVotes ?? 0, down: v?.downVotes ?? 0, genre: g.genre_l2 || g.genre_l1 };
+  // while a game is private Roblox may answer with an empty shell (year 1, no title): that is no number to show
+  return g && Date.parse(g.created) > 0 && { name: g.name, visits: g.visits, favorites: g.favoritedCount, playing: g.playing, updated: g.updated, created: g.created, up: v?.upVotes ?? 0, down: v?.downVotes ?? 0, genre: g.genre_l2 || g.genre_l1 };
 }
 export async function names(ids) {
   const found = {};
