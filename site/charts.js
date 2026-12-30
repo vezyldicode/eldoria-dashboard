@@ -1,4 +1,5 @@
-// Small SVG charts: line, columns (stacked), bars, heat map. All text goes in through textContent.
+// Small SVG charts: line, columns (stacked), ranked bars, heat map. All text goes in through textContent.
+// One accent: the line or bar that matters. Everything beside it sits in neutral steps.
 export const el = (tag, props = {}, ...kids) => {
   const svg = /^(svg|g|path|rect|line|circle|text)$/.test(tag), n = svg ? document.createElementNS('http://www.w3.org/2000/svg', tag) : document.createElement(tag);
   for (const [k, v] of Object.entries(props ?? {})) {
@@ -12,7 +13,7 @@ export const el = (tag, props = {}, ...kids) => {
   n.append(...kids.flat(9).filter((x) => x != null && x !== false).map((x) => x instanceof Node ? x : String(x)));
   return n;
 };
-export const SERIES = ['var(--s1)', 'var(--s2)', 'var(--s3)', 'var(--s4)', 'var(--s5)', 'var(--s6)', 'var(--s7)', 'var(--s8)'];
+export const SERIES = ['var(--accent)', 'var(--n1)', 'var(--n2)', 'var(--n3)'];
 
 let tip;
 function showTip(x, y, title, rows) {
@@ -31,31 +32,39 @@ export function ticks(max, want = 4) {
   const raw = max / want, p = 10 ** Math.floor(Math.log10(raw)), step = [1, 2, 2.5, 5, 10].find((m) => m * p >= raw) * p, out = [];
   for (let v = 0; ; v += step) { out.push(+v.toPrecision(12)); if (v >= max) return out; }
 }
-// Draws again when the width changes.
+// Draws again when its place changes size. A chart next to a longer list grows with it (style.css: the svg floats, the box decides).
 function live(height, draw) {
-  const box = el('div', { class: 'plot', style: { height: `${height}px` } });
-  let w = 0;
-  new ResizeObserver(([e]) => { const n = Math.round(e.contentRect.width); if (n && n !== w) { w = n; box.replaceChildren(draw(n, height)); } }).observe(box);
+  const box = el('div', { class: 'plot', style: { 'min-height': `${height}px` } });
+  let w = 0, h = 0;
+  new ResizeObserver(([e]) => { const n = Math.round(e.contentRect.width), t = Math.max(height, Math.min(520, Math.round(e.contentRect.height))); if (n && (n !== w || t !== h)) { w = n; h = t; box.replaceChildren(draw(n, t)); } }).observe(box);
   return box;
 }
-const short = (t) => t.length > 26 ? `${t.slice(0, 25)}…` : t;
+// a curve through every point that never swings above or below its neighbours (monotone cubic)
+function curve(p) {
+  if (p.length < 3) return p.map(([x, y], i) => `${i ? 'L' : 'M'}${x.toFixed(1)} ${y.toFixed(1)}`).join('');
+  const n = p.length, d = [], m = []; for (let i = 0; i < n - 1; i++) d.push((p[i + 1][1] - p[i][1]) / (p[i + 1][0] - p[i][0]));
+  m[0] = d[0]; m[n - 1] = d[n - 2]; for (let i = 1; i < n - 1; i++) m[i] = d[i - 1] * d[i] <= 0 ? 0 : (2 * d[i - 1] * d[i]) / (d[i - 1] + d[i]);
+  let out = `M${p[0][0].toFixed(1)} ${p[0][1].toFixed(1)}`; for (let i = 0; i < n - 1; i++) { const h = (p[i + 1][0] - p[i][0]) / 3; out += `C${(p[i][0] + h).toFixed(1)} ${(p[i][1] + m[i] * h).toFixed(1)} ${(p[i + 1][0] - h).toFixed(1)} ${(p[i + 1][1] - m[i + 1] * h).toFixed(1)} ${p[i + 1][0].toFixed(1)} ${p[i + 1][1].toFixed(1)}`; }
+  return out;
+}
 export const legend = (items, line) => items.length < 2 ? null : el('div', { class: 'legend' }, items.map((s) => el('span', {}, el('i', { class: line ? 'key-line' : 'key-box', style: { background: s.color } }), s.name)));
 
 // series: [{name, color, values: [number|null]}], labels: [text], refs: [{value, name}]
 export function lines({ series, labels, format, refs = [], height = 220, full = labels, tick = format }) {
   const draw = (W, H) => {
     const max = Math.max(0, ...series.flatMap((s) => s.values.filter((v) => v != null)), ...refs.map((r) => r.value)), ys = ticks(max), top = ys.at(-1);
-    const L = Math.max(...ys.map((v) => tick(v, top).length)) * 6.6 + 12, R = 14, T = 12, B = 24, w = W - L - R, h = H - T - B;
+    const L = Math.max(...ys.map((v) => tick(v, top).length)) * 7.3 + 14, R = 14, T = 12, B = 24, w = W - L - R, h = H - T - B;
     const X = (i) => L + (labels.length < 2 ? w / 2 : (i / (labels.length - 1)) * w), Y = (v) => T + h - (v / top) * h;
     const svg = el('svg', { width: W, height: H, role: 'img', 'aria-label': series.map((s) => s.name).join(', ') });
     for (const v of ys) svg.append(el('line', { x1: L, x2: W - R, y1: Y(v), y2: Y(v), class: 'grid' }), el('text', { x: L - 8, y: Y(v) + 4, 'text-anchor': 'end' }, tick(v, top)));
     xAxis(svg, labels, X, H - 6, w);
-    for (const s of series) {
-      let d = '', pen = false; const lone = [];
-      s.values.forEach((v, i) => { if (v == null) { pen = false; return; } d += `${pen ? 'L' : 'M'}${X(i).toFixed(1)} ${Y(v).toFixed(1)}`; if (!pen && s.values[i + 1] == null) lone.push(i); pen = true; });
-      if (series.length === 1 && d && !lone.length) { const on = s.values.map((v, i) => v == null ? -1 : i).filter((i) => i >= 0); if (on.length === on.at(-1) - on[0] + 1) svg.append(el('path', { d: `${d}L${X(on.at(-1))} ${Y(0)}L${X(on[0])} ${Y(0)}Z`, fill: s.color, opacity: .1 })); }
-      svg.append(el('path', { d, fill: 'none', stroke: s.color, 'stroke-width': 2, 'stroke-linejoin': 'round', 'stroke-linecap': 'round' }));
-      for (const i of lone) svg.append(el('circle', { cx: X(i), cy: Y(s.values[i]), r: 4, fill: s.color }));
+    for (const s of [...series].reverse()) {
+      const runs = []; s.values.forEach((v, i) => { if (v == null) return; if (i && s.values[i - 1] != null && runs.length) runs.at(-1).push([X(i), Y(v)]); else runs.push([[X(i), Y(v)]]); });
+      for (const run of runs) {
+        if (run.length === 1) { svg.append(el('circle', { cx: run[0][0], cy: run[0][1], r: 4, fill: s.color })); continue; }
+        if (s === series[0] && !s.quiet) svg.append(el('path', { d: `${curve(run)}L${run.at(-1)[0]} ${Y(0)}L${run[0][0]} ${Y(0)}Z`, fill: s.color, opacity: .08 }));
+        svg.append(el('path', { d: curve(run), fill: 'none', stroke: s.color, 'stroke-width': s === series[0] ? 2 : 1.5, 'stroke-linejoin': 'round', 'stroke-linecap': 'round' }));
+      }
     }
     let lastY = -99;
     for (const r of [...refs].sort((a, b) => b.value - a.value)) { const y = Math.max(Y(r.value) - 5, lastY + 13); lastY = y; svg.append(el('line', { x1: L, x2: W - R, y1: Y(r.value), y2: Y(r.value), class: 'ref' }), el('text', { x: W - R, y, 'text-anchor': 'end', class: 'halo' }, `${r.name} ${format(r.value)}`)); }
@@ -79,7 +88,7 @@ function xAxis(svg, labels, X, y, w) {
 export function columns({ series, labels, format, height = 220, full = labels, mark = -1, tick = format }) {
   const draw = (W, H) => {
     const totals = labels.map((_, i) => series.reduce((n, s) => n + (s.values[i] || 0), 0)), ys = ticks(Math.max(0, ...totals)), top = ys.at(-1);
-    const L = Math.max(...ys.map((v) => tick(v, top).length)) * 6.6 + 12, R = 8, T = 14, B = 24, w = W - L - R, h = H - T - B, band = w / labels.length, bw = Math.max(1.5, Math.min(24, band - 2));
+    const L = Math.max(...ys.map((v) => tick(v, top).length)) * 7.3 + 14, R = 8, T = 14, B = 24, w = W - L - R, h = H - T - B, band = w / labels.length, bw = Math.max(1.5, Math.min(24, band - 2));
     const X = (i) => L + band * (i + .5), Y = (v) => T + h - (v / top) * h, svg = el('svg', { width: W, height: H, role: 'img', 'aria-label': series.map((s) => s.name).join(', ') });
     for (const v of ys) svg.append(el('line', { x1: L, x2: W - R, y1: Y(v), y2: Y(v), class: 'grid' }), el('text', { x: L - 8, y: Y(v) + 4, 'text-anchor': 'end' }, tick(v, top)));
     xAxis(svg, labels, X, H - 6, w);
@@ -98,14 +107,14 @@ export function columns({ series, labels, format, height = 220, full = labels, m
 }
 const column = (x, y, w, h, r) => { r = Math.min(r, h); return `M${x} ${y + h}V${y + r}Q${x} ${y} ${x + r} ${y}H${x + w - r}Q${x + w} ${y} ${x + w} ${y + r}V${y + h}Z`; };
 
-// rows: [{name, value, note, tip: [{name, value}], onclick}]
-export function bars({ rows, format, color = SERIES[0] }) {
-  const max = Math.max(...rows.map((r) => r.value), 0) || 1;
-  return el('div', { class: 'bars' }, rows.map((r) => {
-    const row = el(r.onclick ? 'button' : 'div', { class: 'bar-row', onclick: r.onclick, tabindex: r.onclick ? null : 0 }, el('span', { class: 'bar-name', title: r.name }, short(r.name)), el('span', { class: 'bar-track' }, el('i', { style: { width: `calc((100% - 74px) * ${Math.max(0, r.value / max).toFixed(4)})`, background: r.color ?? color } }), el('b', {}, format(r.value))));
-    const at = () => { const b = row.getBoundingClientRect(); return [b.left + b.width / 2, b.bottom]; };
+// A ranking: name, number, a thin bar under both. rows: [{name, value, note, tip: [{name, value}], onclick}]
+// lead = the row that gets the accent (default: the biggest); 'all' for lists where every row matters the same.
+export function bars({ rows, format, lead }) {
+  const max = Math.max(...rows.map((r) => r.value), 0) || 1, first = lead ?? rows.findIndex((r) => r.value === max);
+  return el('div', { class: 'bars' }, rows.map((r, i) => {
+    const row = el(r.onclick ? 'button' : 'div', { class: `bar-row${i === first ? ' lead' : ''}`, onclick: r.onclick, tabindex: r.onclick ? null : 0 }, el('span', { class: 'bar-name' }, r.name), el('span', { class: 'bar-value' }, format(r.value)), el('span', { class: 'bar-track' }, el('i', { style: { width: `${(Math.max(0, r.value / max) * 100).toFixed(2)}%` } })));
     const tell = (x, y) => showTip(x, y, r.name, [{ value: format(r.value), name: r.note ?? '' }, ...(r.tip ?? [])]);
-    row.addEventListener('pointermove', (e) => tell(e.clientX, e.clientY)); row.addEventListener('pointerleave', hideTip); row.addEventListener('focus', () => tell(...at())); row.addEventListener('blur', hideTip);
+    row.addEventListener('pointermove', (e) => tell(e.clientX, e.clientY)); row.addEventListener('pointerleave', hideTip); row.addEventListener('focus', () => { if (row.matches(':focus-visible')) { const b = row.getBoundingClientRect(); tell(b.left + b.width / 2, b.bottom); } }); row.addEventListener('blur', hideTip);
     return row;
   }));
 }

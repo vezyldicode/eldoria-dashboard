@@ -1,12 +1,22 @@
 {
-  "name": "eldoria-dashboard",
+  "name": "studio-dashboard",
   "private": true,
   "type": "module",
-  "engines": { "node": ">=22" },
+  "engines": {
+    "node": ">=22"
+  },
   "scripts": {
+    "setup": "node server/setup.mjs",
+    "deploy": "wrangler deploy",
     "sync": "node sync/build.mjs",
     "demo": "node sync/demo.mjs",
     "test": "node --test",
     "serve": "node sync/serve.mjs"
+  },
+  "devDependencies": {
+    "@fontsource/ibm-plex-mono": "^6.0.2",
+    "@fontsource/ibm-plex-sans": "^6.0.2",
+    "lucide-static": "^1.97.0",
+    "wrangler": "^4.177.0"
   }
 }

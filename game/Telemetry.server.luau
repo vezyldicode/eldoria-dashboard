@@ -9,6 +9,15 @@
 --      Fixed key pattern, so Roblox can erase a player by itself: Creator Hub > Data Stores Manager > RTBF Deletion, template
 --      User_{UserId} (scope global) for BOTH stores. Do this before the game goes public.
 --
+-- NEW CONTENT NEEDS NO CHANGE HERE:
+--   * a new map: tag it "MapZone" with MapId / MapName as always. Its name and door level (MapAccess) go into the key Catalog by themselves
+--     and the dashboard shows it after the next sync.
+--   * a new currency: any number in leaderstats is watched.
+--   * anything else worth counting (boss kills, crafts, events ...): one line in the script that knows about it, from the server:
+--       local count = game.ServerStorage:FindFirstChild("TelemetryEvent")
+--       if count then count:Fire(player, "Boss kill", "Ice Queen") end          -- optional 4th value: an amount, default 1
+--     A new name appears on the dashboard page "Sự kiện trong game" by itself. Labels are kinds (a boss, an item), never player names.
+--
 -- Runs only in the public game (LIVE). In the Dev Server, the Trading HUB test game and Studio it does nothing at all.
 -- Off switch: attribute Enabled = false on this script.
 -- Exact Robux: by default a purchase is seen through Roblox's "prompt finished" signal and valued at the list price. For the price that was
@@ -33,7 +42,8 @@ local SAVE_EVERY = 300    -- autosave; leaving always saves
 local IDLE_AFTER = 120    -- no step and no blow for this long = the time counts as idle
 local IDLE_RADIUS = 6     -- studs
 local QUIT_AFTER_DEATH = 90 -- leaving this soon after a death is counted as quitting because of it
-local KEEP_DAYS, KEEP_SESSIONS, KEEP_BUYS = 400, 40, 200
+local KEEP_DAYS, KEEP_SESSIONS, KEEP_BUYS = 1460, 60, 500 -- older days are not lost: they are added up in record.o
+local EVENT_NAMES, EVENT_LABELS = 40, 60 -- different ones per player and day, so a mistake in another script cannot fill the store
 local BUDGET_RESERVE = 20 -- autosaves wait while the game itself needs the data stores
 local HALL = "Eldoria"
 
@@ -45,7 +55,7 @@ local function module(name)
 	if not ok then warn("[Telemetry] " .. name .. ": " .. tostring(result)) return nil end
 	return result
 end
-local MapZones, DeathCause = module("MapZones"), module("DeathCause")
+local MapZones, DeathCause, MapAccess = module("MapZones"), module("DeathCause"), module("MapAccess")
 
 local store = DataStoreService:GetDataStore("Telemetry_v1")
 local seen = DataStoreService:GetOrderedDataStore("TelemetrySeen_v1")
@@ -87,7 +97,7 @@ local function merge(old, delta, state, at)
 	end
 	keepLast(record.b, KEEP_BUYS)
 	-- first times count from the whole play time of the account, so they need the total of before this session
-	local before = 0
+	local before = record.o and record.o.t or 0
 	for _, day in record.d do before += day.t or 0 end
 	before -= delta.seconds or 0
 	record.up, record.mp = record.up or {}, record.mp or {}
@@ -99,7 +109,16 @@ local function merge(old, delta, state, at)
 		keepLast(record.s, KEEP_SESSIONS)
 	end
 	local oldest = math.floor(at / 86400) - KEEP_DAYS
-	for day in record.d do if (tonumber(day) or 0) < oldest then record.d[day] = nil end end
+	for key, day in table.clone(record.d) do
+		if (tonumber(key) or 0) < oldest then
+			-- for ever, but only as sums: time, activity, sessions, deaths, days, and the time per map
+			record.o = record.o or {}
+			local sum = {t = day.t or 0, a = day.a or 0, n = day.n or 0, x = day.x or 0, days = 1, m = {}}
+			for map, row in day.m or {} do sum.m[map] = row.t or 0 end
+			add(record.o, sum)
+			record.d[key] = nil
+		end
+	end
 	return record
 end
 
@@ -155,19 +174,14 @@ local function killerName(cause)
 	return "Reset / unknown"
 end
 
-local STEPS = { -- the onboarding funnel, in the order a new hero meets them
+-- The onboarding funnel. Levels, not maps: a step number must keep its meaning for ever, and new maps come in between.
+local STEPS = {
 	{"Joined", function() return true end},
 	{"Left the hall", function(state) return state.map ~= nil and state.map ~= HALL end},
-	{"Level 2", function(state) return state.level >= 2 end},
-	{"Level 5", function(state) return state.level >= 5 end},
-	{"Level 8 (Lanternfen opens)", function(state) return state.level >= 8 end},
-	{"Level 18 (Jade Stag Valley opens)", function(state) return state.level >= 18 end},
-	{"Level 25 (Saffron Oasis opens)", function(state) return state.level >= 25 end},
-	{"Level 33 (Suncrest Pyramid opens)", function(state) return state.level >= 33 end},
-	{"Level 39 (Frostspan opens)", function(state) return state.level >= 39 end},
-	{"Level 51 (Winterglass opens)", function(state) return state.level >= 51 end},
-	{"Ice Queen beaten", function(state) return state.player:GetAttribute("QueenBeaten") == true end},
 }
+for _, level in {2, 5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 60, 70, 80, 90, 100} do
+	table.insert(STEPS, {"Level " .. level, function(state) return state.level >= level end})
+end
 local function funnel(state)
 	if not state.newcomer then return end
 	while state.step < #STEPS and STEPS[state.step + 1][2](state) do
@@ -301,12 +315,14 @@ local function watchMoney(state, object, name, gain, loss)
 			state.money[name] = flow
 		end
 		flow.balance = last
+		local row, inKey, outKey = day, gain, loss
+		if not gain then row, inKey, outKey = branch(branch(day, "c"), name), "i", "o" end -- any currency beyond Gold and Gems
 		if change > 0 then
 			flow.gain += change
-			bump(day, gain, change)
+			bump(row, inKey, change)
 		else
 			flow.loss -= change
-			bump(day, loss, -change)
+			bump(row, outKey, -change)
 		end
 	end))
 end
@@ -409,8 +425,12 @@ local function join(player)
 	state.newcomer = state.top <= 1 and state.rebirths == 0
 	if level then table.insert(state.connections, level:GetPropertyChangedSignal("Value"):Connect(function() levelled(state, level.Value) end)) end
 	if stats then
-		watchMoney(state, stats:FindFirstChild("Coins"), "Gold", "gi", "go")
-		watchMoney(state, stats:FindFirstChild("Gems"), "Gems", "mi", "mo")
+		for _, object in stats:GetChildren() do
+			if not object:IsA("ValueBase") or type(object.Value) ~= "number" or object.Name == "Power" then continue end
+			if object.Name == "Coins" then watchMoney(state, object, "Gold", "gi", "go")
+			elseif object.Name == "Gems" then watchMoney(state, object, "Gems", "mi", "mo")
+			else watchMoney(state, object, object.Name:sub(1, 30)) end
+		end
 	end
 	funnel(state)
 end
@@ -464,12 +484,68 @@ Marketplace.PromptGamePassPurchaseFinished:Connect(function(player, id, purchase
 	if pass then bought(player.UserId, pass.robux, id, pass.name, "pass_" .. id) end
 end)
 
+-- ---------------------------------------------------------------- anything else the game wants to have counted
+
+local function count(player, name, label, amount)
+	local state = player and states[player]
+	if not state or type(name) ~= "string" or name == "" then return end
+	name, label = name:sub(1, 40), tostring(label or "-"):sub(1, 40)
+	amount = if type(amount) == "number" and amount == amount and math.abs(amount) < 1e12 then amount else 1
+	local events = branch(today(state), "e")
+	if not events[name] then
+		local names = 0
+		for _ in events do names += 1 end
+		if names >= EVENT_NAMES then return end
+		events[name] = {}
+	end
+	if not events[name][label] then
+		local labels = 0
+		for _ in events[name] do labels += 1 end
+		if labels >= EVENT_LABELS then label = "Other" end
+	end
+	bump(events[name], label, amount)
+	log("LogCustomEvent", player, name, amount, fields(label, "Map - " .. (state.map or "Unknown"), band(state.level)))
+end
+
+-- What the game is made of right now, so that the dashboard learns about new maps by itself. Written only when something changed.
+local function catalog()
+	local maps = {}
+	for _, zone in MapZones and MapZones.list and MapZones.list() or {} do
+		local gate = MapAccess and MapAccess.requirements and MapAccess.requirements[zone.id]
+		maps[zone.id] = {n = zone.name, l = gate and gate.level or 1}
+	end
+	if next(maps) == nil then return end
+	local ok, message = pcall(store.UpdateAsync, store, "Catalog", function(old)
+		local known = type(old) == "table" and type(old.maps) == "table" and old.maps or {}
+		local changed = false
+		for id, map in maps do
+			local was = known[id]
+			if not was or was.n ~= map.n or was.l ~= map.l or was.gone then
+				known[id] = {n = map.n, l = map.l, at = was and was.at or now()}
+				changed = true
+			end
+		end
+		for id, was in known do
+			if not maps[id] and not was.gone then was.gone = now() changed = true end -- a removed map keeps its name for the old numbers
+		end
+		if not changed then return nil end
+		return {v = 1, maps = known, at = now()}
+	end)
+	if not ok then warn("[Telemetry] catalog: " .. tostring(message)) end
+end
+
 -- ---------------------------------------------------------------- running
 
 if env.test then
 	return {merge = merge, add = add, newDelta = newDelta, join = join, leave = leave, look = look, save = save, bought = bought, states = states,
-		levelled = levelled, sendMoney = sendMoney, band = band, killerName = killerName}
+		levelled = levelled, sendMoney = sendMoney, band = band, killerName = killerName, count = count, catalog = catalog}
 end
+
+local counted = Instance.new("BindableEvent")
+counted.Name = "TelemetryEvent"
+counted.Event:Connect(count)
+counted.Parent = ServerStorage
+task.delay(20, catalog) -- the maps are in place by then
 
 Players.PlayerAdded:Connect(join)
 Players.PlayerRemoving:Connect(leave)

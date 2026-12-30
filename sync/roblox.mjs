@@ -1,5 +1,5 @@
 // Talks to Roblox Open Cloud. Errors never contain the key.
-import { UNIVERSE, STORE, SEEN, STORE_READS_PER_MIN, QUERIES_PER_MIN } from './config.mjs';
+import { STORE, SEEN, CATALOG, STORE_READS_PER_MIN, QUERIES_PER_MIN } from './config.mjs';
 
 const HOST = 'https://apis.roblox.com';
 export const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
@@ -34,8 +34,10 @@ function pacer(perMinute) {
   return async () => { const at = Math.max(Date.now(), next); next = at + 60_000 / perMinute; await sleep(at - Date.now()); };
 }
 
-export function analytics(key) {
-  const turn = pacer(QUERIES_PER_MIN);
+const turns = new Map(); // the limit belongs to the key, not to the game
+export function analytics(key, universe) {
+  if (!turns.has(key)) turns.set(key, pacer(QUERIES_PER_MIN));
+  const turn = turns.get(key);
   let running = 0; const queue = [];
   const slot = async () => { if (running >= 3) await new Promise((go) => queue.push(go)); running++; };
   const free = () => { running--; queue.shift()?.(); };
@@ -57,7 +59,7 @@ export function analytics(key) {
   return {
     // -> [{ by: {Platform: 'Phone'}, label: {...}, points: [[ms, value]] }]
     async query(metric, granularity, start, end, { breakdown, filter, limit } = {}) {
-      const values = await operation(`/analytics-query-api/v1/universes/${UNIVERSE}/metrics`, {
+      const values = await operation(`/analytics-query-api/v1/universes/${universe}/metrics`, {
         metric, granularity, startTime: iso(start), endTime: iso(end), ...(breakdown && { breakdown }), ...(limit && { limit }),
         ...(filter && { filter: Object.entries(filter).map(([dimension, v]) => ({ dimension, values: [].concat(v), operation: 'In' })) }),
       });
@@ -68,19 +70,20 @@ export function analytics(key) {
       }));
     },
     async dimensionValues(metric, dimension, start, end) {
-      const values = await operation(`/analytics-query-api/v1/universes/${UNIVERSE}/dimension-values`, { metric, dimensions: [dimension], startTime: iso(start), endTime: iso(end) });
+      const values = await operation(`/analytics-query-api/v1/universes/${universe}/dimension-values`, { metric, dimensions: [dimension], startTime: iso(start), endTime: iso(end) });
       return (values.find((v) => v.dimension === dimension)?.values ?? []).map((v) => v.value);
     },
     async benchmark(metric, start, end) {
       const day = (t) => iso(Math.floor(t / 864e5) * 864e5);
-      return request(key, 'POST', `/analytics-benchmark/v1/universes/${UNIVERSE}/benchmarks`, { metric, startTime: day(start), endTime: day(end) });
+      return request(key, 'POST', `/analytics-benchmark/v1/universes/${universe}/benchmarks`, { metric, startTime: day(start), endTime: day(end) });
     },
   };
 }
 
-export function stores(key) {
+export function stores(key, universe) {
   const pace = pacer(STORE_READS_PER_MIN); // the game needs the same limit for its saves
-  const base = `/cloud/v2/universes/${UNIVERSE}`;
+  const base = `/cloud/v2/universes/${universe}`;
+  const entry = async (name) => { await pace(); try { return (await request(key, 'GET', `${base}/data-stores/${STORE}/entries/${name}`)).value; } catch (e) { if (e.status === 404) return null; throw e; } };
   return {
     // everybody, last seen first: [{ id, seen }]
     async seen(most) {
@@ -96,17 +99,15 @@ export function stores(key) {
       } while (token && list.length < most);
       return list.slice(0, most);
     },
-    async record(id) {
-      await pace();
-      try { return (await request(key, 'GET', `${base}/data-stores/${STORE}/entries/User_${id}`)).value; } catch (e) { if (e.status === 404) return null; throw e; }
-    },
+    record: (id) => entry(`User_${id}`),
+    catalog: () => entry(CATALOG),
   };
 }
 
 // Public numbers, no key needed.
-export async function publicInfo() {
+export async function publicInfo(universe) {
   const get = async (url) => { try { const r = await fetch(url, { signal: AbortSignal.timeout(20_000) }); return r.ok ? await r.json() : null; } catch { return null; } };
-  const [game, votes] = await Promise.all([get(`https://games.roblox.com/v1/games?universeIds=${UNIVERSE}`), get(`https://games.roblox.com/v1/games/votes?universeIds=${UNIVERSE}`)]);
+  const [game, votes] = await Promise.all([get(`https://games.roblox.com/v1/games?universeIds=${universe}`), get(`https://games.roblox.com/v1/games/votes?universeIds=${universe}`)]);
   const g = game?.data?.[0], v = votes?.data?.[0];
   // while a game is private Roblox may answer with an empty shell (year 1, no title): that is no number to show
   return g && Date.parse(g.created) > 0 && { name: g.name, visits: g.visits, favorites: g.favoritedCount, playing: g.playing, updated: g.updated, created: g.created, up: v?.upVotes ?? 0, down: v?.downVotes ?? 0, genre: g.genre_l2 || g.genre_l1 };

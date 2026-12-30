@@ -2,6 +2,7 @@
 // proves that the whole way works. Nothing in here says anything about the real game.
 import { writeFileSync } from 'node:fs';
 import { collect } from './build.mjs';
+import { cut } from '../site/parts.js';
 
 const DAY = 864e5;
 export function demo({ now = Date.UTC(2026, 11, 30, 15), length = 120, count = 260 } = {}) {
@@ -40,7 +41,7 @@ export function demo({ now = Date.UTC(2026, 11, 30, 15), length = 120, count = 2
       const line = (f) => days.map((d) => [d * DAY, f(d)]).filter((p) => p[1] != null);
       const one = (points, by = {}) => ({ by, label: by, points });
       if (granularity === 'None') {
-        if (metric === 'FunnelUserTotalCount') return ['Joined', 'Left the hall', 'Level 2', 'Level 5', 'Level 8 (Lanternfen opens)', 'Level 18 (Jade Stag Valley opens)', 'Level 25 (Saffron Oasis opens)', 'Level 33 (Suncrest Pyramid opens)', 'Level 39 (Frostspan opens)', 'Level 51 (Winterglass opens)', 'Ice Queen beaten']
+        if (metric === 'FunnelUserTotalCount') return ['Joined', 'Left the hall', 'Level 2', 'Level 5', 'Level 10', 'Level 15', 'Level 20', 'Level 25', 'Level 30', 'Level 40', 'Level 50']
           .map((name, i) => ({ by: { FunnelStep: String(i + 1) }, label: { FunnelStep: name }, points: [[start, Math.round(days.length * 520 * [1, .81, .72, .49, .36, .17, .11, .07, .045, .02, .008][i])]] }));
         if (/^Thumbnail/.test(metric)) return ['1001', '1002', '1003'].map((id, i) => one([[start, /Imp/.test(metric) ? 48000 - i * 13000 : [.031, .024, .037][i]]], { ThumbnailAsset: id }));
         const total = days.reduce((n, d) => n + base[d][metric], 0);
@@ -103,7 +104,7 @@ export function demo({ now = Date.UTC(2026, 11, 30, 15), length = 120, count = 2
       if (rnd() > chance) { chance = Math.max(.03 * loyal, chance * .97); if (chance < .012) break; continue; }
       chance = d === start ? .12 + loyal * .75 : Math.max(.02, chance * around(.985, .02));
       const sessions = 1 + Math.floor(rnd() * 2.4), time = Math.round(60 * (4 + rnd() * 25 + loyal * 95 * rnd())), at = Math.floor(rnd() * 6 + (rnd() < .7 ? 10 : 0));
-      const day = p.d[d] = { n: sessions, t: time, a: Math.round(time * (.72 + rnd() * .25)), x: 0, h: { [at]: Math.round(time * .6), [(at + 1) % 24]: Math.round(time * .4) }, m: {}, k: {}, gi: 0, go: 0 };
+      const day = p.d[d] = { n: sessions, t: time, a: Math.round(time * (.72 + rnd() * .25)), x: 0, h: { [at]: Math.round(time * .6), [(at + 1) % 24]: Math.round(time * .4) }, m: {}, k: {}, gi: 0, go: 0, e: { 'Hạ boss': { [KILLERS[2 + Math.floor(rnd() * 7)]]: 1 + Math.floor(rnd() * 3) }, 'Chế tạo': { [['Vũ khí', 'Giáp', 'Phụ kiện'][Math.floor(rnd() * 3)]]: 1 + Math.floor(rnd() * 4) } } };
       let rest = time, l0 = p.lv, last = 'Eldoria';
       while (rest > 0) {
         const open = DOOR.filter((l) => l <= p.lv).length, m = rnd() < .17 ? 0 : Math.max(1, open - 1 - Math.floor(rnd() * 1.7)), id = MAPS[m], part = Math.min(rest, Math.round(120 + rnd() * 700));
@@ -124,14 +125,15 @@ export function demo({ now = Date.UTC(2026, 11, 30, 15), length = 120, count = 2
     p.s = p.s.slice(-40); p.g = Math.max(0, gold); p.gm = Math.floor(rnd() * 60); p.pw = Math.round(total * 1.4); if (i <= 3) p.ad = 1;
     if (p.l) people.set(900000000 + i, p);
   }
+  const MAPS_NOW = { Eldoria: ['Eldoria Court', 1], Forest: ['Fernfall Basin', 1], Fernfall4: ['Lanternfen', 8], Fernfall3: ['Jade Stag Valley', 18], Suncrest2: ['Saffron Oasis', 25], Suncrest5: ['Starlens Crater', 29], Desert: ['Suncrest Pyramid', 33], Snow2: ['Frostspan Village', 39], Snow5: ['Mirrorfrost Lake', 45], Snow4: ['Winterglass Bastion', 51] };
   return {
-    now, api, log: () => {}, includePlayers: true, pub: async () => ({ name: 'Eldoria RPG (dữ liệu mẫu)', visits: 214_000, favorites: 5_120, playing: 137, up: 1840, down: 212, created: new Date(begin * DAY).toISOString(), updated: new Date(now - 2 * DAY).toISOString(), genre: 'RPG' }),
-    store: { seen: async () => [...people].map(([id, p]) => ({ id, seen: p.l })).sort((a, b) => b.seen - a.seen), record: async (id) => structuredClone(people.get(id)) },
+    now, api, log: () => {}, includePlayers: true, game: { id: 'mau', name: 'Game mẫu', universe: 1, telemetry: true, maps: {} },
+    pub: async () => ({ name: 'Game mẫu', visits: 214_000, favorites: 5_120, playing: 137, up: 1840, down: 212, created: new Date(begin * DAY).toISOString(), updated: new Date(now - 2 * DAY).toISOString(), genre: 'RPG' }),
+    store: { catalog: async () => ({ v: 1, at: now / 1000, maps: Object.fromEntries(Object.entries(MAPS_NOW).map(([id, [n, l]]) => [id, { n, l }])) }), seen: async () => [...people].map(([id, p]) => ({ id, seen: p.l })).sort((a, b) => b.seen - a.seen), record: async (id) => structuredClone(people.get(id)) },
     nameOf: async (ids) => Object.fromEntries(ids.map((id) => [id, `Mau_${String(id - 900000000).padStart(3, '0')}`])),
   };
 }
 if (import.meta.filename === process.argv[1]) {
-  const data = await collect(demo({ now: Date.now() }));
-  data.demo = true;
-  writeFileSync(new URL('../site/demo.json', import.meta.url), JSON.stringify(data, (k, v) => typeof v === 'number' && !Number.isInteger(v) ? +v.toPrecision(5) : v));
+  const { ids, ...data } = await collect(demo({ now: Date.now() })), rounded = (k, v) => (typeof v === 'number' && !Number.isInteger(v) ? +v.toPrecision(5) : v);
+  writeFileSync(new URL('../site/demo.json', import.meta.url), JSON.stringify(Object.values(cut(data)), rounded));
 }

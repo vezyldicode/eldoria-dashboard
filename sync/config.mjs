@@ -1,10 +1,13 @@
-// Everything that is particular to this game.
-export const UNIVERSE = Number(process.env.UNIVERSE_ID || 10793965798);
-export const GAME = 'Eldoria RPG';
+// The games are in games.json. Everything here is the same for all of them.
+export const DAY = 864e5;
 
-// How long the history goes back at most. Roblox keeps 4 years, its performance numbers only 28 days.
-export const HISTORY_DAYS = 400;
-export const PERF_DAYS = 28;
+// Numbers per day are kept for ever: the sync adds new days to what is stored already. Only the first run asks for the whole past
+// (Roblox keeps 4 years); later runs ask for the last RECENT_DAYS again, because Roblox still corrects them (30-day retention).
+export const ROBLOX_DAYS = 1460;
+export const RECENT_DAYS = 62;
+export const PART_DAYS = 700; // more than two years at once are not answered per day
+export const SPLIT_DAYS = 1460; // the numbers per country, device ... are the big ones: 4 years of them
+export const PERF_DAYS = 28; // Roblox itself forgets these after 28 days, the store does not
 
 // The quick ranges of the date filter. For these Roblox itself counts different people (nobody counted twice).
 export const WINDOWS = [1, 7, 30, 90];
@@ -19,6 +22,7 @@ export const MAX_PLAYER_READS = 1500; // per run; the rest follows in the next r
 export const MAX_PLAYERS = 5000;      // the most recently active ones
 export const STORE = 'Telemetry_v1';
 export const SEEN = 'TelemetrySeen_v1';
+export const CATALOG = 'Catalog'; // written by the script itself: the maps the game has
 
 // Filters of the dashboard. key = the name Roblox uses.
 export const DIMENSIONS = ['Platform', 'Country', 'IsNewUser', 'AgeGroupV2', 'Gender', 'OperatingSystem', 'UserSegmentationPayerStatus', 'FirstPlayAcquisitionSource'];

@@ -1,12 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { collect, problems } from '../sync/build.mjs';
+import { collect, problems, syncGame, lay, layRows } from '../sync/build.mjs';
 import { demo } from '../sync/demo.mjs';
-import { encrypt, decrypt } from '../sync/crypto.mjs';
-import { deriveKey, open } from '../site/crypto.js';
-import { aggregate, playerIn } from '../site/telemetry.js';
+import { aggregate, playerIn, dayTotals } from '../site/telemetry.js';
+import { cut, join } from '../site/parts.js';
 import { Model } from '../site/model.js';
-import { UNIVERSE, MAX_PLAYER_READS } from '../sync/config.mjs';
+import { MAX_PLAYER_READS } from '../sync/config.mjs';
 
 const DAY = 864e5, D = 20000, at = (day, h = 0) => day * 86400 + h * 3600;
 const people = [
@@ -21,43 +20,19 @@ test('a period counts people once and adds their time per map', () => {
   assert.deepEqual([forest.t, forest.p, forest.d, forest.q], [4800, 2, 2, 3]);
   assert.equal(forest.t / forest.p, 2400);
   assert.equal(r.pay.robux, 100); // the purchase nine days later is outside
-  assert.equal(r.life.left, 2); assert.equal(r.life.pace[0].median, 200); assert.equal(r.hours[D * 24 + 5], 3600);
+  assert.equal(r.life.left, 2); assert.equal(r.life.pace[0].median, 200); assert.equal(r.hours[D * 24 + 5], 3600); assert.equal(r.playerDays, 3);
 });
 test('days outside the period do not count', () => {
   const p = playerIn(people[0], D + 1, D + 1);
   assert.deepEqual([p.days, p.sessions, p.seconds, p.robux, p.favourite], [1, 2, 600, 0, 'Forest']);
 });
-test('what the sync locks, the browser opens, and only with the right passphrase', async () => {
-  const file = await encrypt({ hello: 'chào' }, 'a long enough passphrase', UNIVERSE), buffer = file.buffer.slice(file.byteOffset, file.byteOffset + file.length);
-  assert.deepEqual(await open(buffer, await deriveKey('a long enough passphrase', UNIVERSE)), { hello: 'chào' });
-  assert.deepEqual(await decrypt(file, 'a long enough passphrase', UNIVERSE), { hello: 'chào' });
-  await assert.rejects(async () => open(buffer, await deriveKey('another long passphrase', UNIVERSE)));
-  await assert.rejects(encrypt({}, 'short', UNIVERSE), /16 characters/);
-});
 
 const setup = () => demo({ length: 60, count: 80 });
-test('without INCLUDE_PLAYERS no id and no name leaves the sync', async () => {
-  const data = await collect({ ...setup(), includePlayers: false }), text = JSON.stringify(data);
-  assert.equal(data.records, undefined); assert.ok(data.telemetry[30].players > 0);
-  assert.doesNotMatch(text, /Mau_\d|9000000\d\d/);
-});
-test('only changed records are read again, and an erased player disappears', async () => {
-  const s = setup(), first = await collect(s); let reads = 0;
-  const all = await s.store.seen(), gone = all[0].id, moved = all[1];
-  const store = { seen: async () => all.filter((p) => p.id !== gone).map((p) => (p === moved ? { ...p, seen: p.seen + 60 } : p)), record: async (id) => { reads++; return s.store.record(id); } };
-  const second = await collect({ ...s, store, old: first });
-  assert.equal(reads, 1); assert.equal(second.records.length, first.records.length - 1); assert.ok(!second.records.some((p) => p.id === gone));
-  assert.ok(MAX_PLAYER_READS <= 2000);
-});
 test('one failing number does not stop the others, a refused key stops everything', async () => {
   const s = setup(), api = (hit, status) => ({ ...s.api, query: async (m, ...a) => { if (m === hit) throw Object.assign(new Error('no'), { status }); return s.api.query(m, ...a); } });
   const data = await collect({ ...s, api: api('DailyRevenue', 500) });
   assert.ok(data.status.some((x) => !x.ok && x.name === 'DailyRevenue')); assert.ok(data.series.Visits.length);
   await assert.rejects(collect({ ...s, api: api('DailyActiveUsers', 403) }), /refused the key/);
-});
-test('hourly numbers Roblox has already forgotten are kept', async () => {
-  const s = setup(), first = await collect(s), old = structuredClone(first); const lost = first.start + 5 * DAY; old.hourly.online = [[lost, 77]];
-  const next = await collect({ ...s, old }); assert.deepEqual(next.hourly.online[0], [lost, 77]); assert.ok(next.hourly.online.length > 100);
 });
 test('rates of a period are weighted, never the average of daily averages', () => {
   const t = 100 * DAY, serie = (a, b) => [[t, a], [t + DAY, b]];
@@ -68,23 +43,11 @@ test('rates of a period are weighted, never the average of daily averages', () =
   assert.ok(Math.abs(m.number('d1') - .14) < 1e-9); assert.equal(m.before('dau'), null);
   m.seg.Platform.add('Phone'); m.changed(); assert.equal(m.number('playtime'), 30); assert.equal(m.number('revenue'), null); assert.equal(m.why, 'split');
 });
-test('wrong settings are all named at once', async () => {
-  const api = (status) => ({ query: async () => { if (status) throw Object.assign(new Error('x'), { status }); return []; } });
-  assert.deepEqual(await problems({ key: 'k', pass: 'short', api: api(401) }), ['short-passphrase', 'bad-key']);
-  assert.deepEqual(await problems({ key: 'k', pass: 'long enough passphrase', api: api(403) }), ['key-not-allowed']);
-  assert.deepEqual(await problems({ key: 'k', pass: 'long enough passphrase', api: api(0) }), []);
-  assert.deepEqual(await problems({}), ['no-key', 'no-passphrase']);
-});
 test('cohorts are asked in parts Roblox accepts, and empty numbers are not split', async () => {
   const s = setup(), asked = []; const api = { ...s.api, query: async (m, step, from, to, o) => { asked.push([m, (to - from) / DAY, o?.breakdown?.[0]]); return m === 'DailyRevenue' ? [] : s.api.query(m, step, from, to, o); } };
   const data = await collect({ ...s, api });
   assert.ok(asked.filter((a) => a[0] === 'DailyCohortRetention').every((a) => a[1] <= 10)); assert.ok(asked.filter((a) => a[0] === 'WeeklyCohortRetention').every((a) => a[1] <= 70));
   assert.ok(data.cohorts.daily.length > 30); assert.ok(!asked.some((a) => a[0] === 'DailyRevenue' && a[2] === 'Platform')); assert.ok(asked.some((a) => a[0] === 'Visits' && a[2] === 'Platform'));
-});
-test('spaces around the passphrase and the way accents are typed do not matter', async () => {
-  const word = 'mật khẩu rất dài của đội', file = await encrypt({ ok: 1 }, `${word.normalize('NFD')}\n`, UNIVERSE), buffer = file.buffer.slice(file.byteOffset, file.byteOffset + file.length);
-  assert.deepEqual(await open(buffer, await deriveKey(` ${word.normalize('NFC')}`, UNIVERSE)), { ok: 1 });
-  await assert.rejects(encrypt({}, `short${' '.repeat(20)}`, UNIVERSE), /16 characters/);
 });
 
 const t0 = 1000 * DAY; // a Sunday or not does not matter, weekdays are worked out below
@@ -122,7 +85,45 @@ test('pages with records of the game reach today, Roblox pages end with its last
   const m = new Model({ generatedAt: at(D + 2, 9) * 1000, lastDay: (D + 1) * DAY, start: 0, windows: {}, bench: {}, hourly: {}, series: {}, split: {}, records: people });
   assert.equal(m.to, (D + 1) * DAY); m.show('game'); assert.equal(m.to, (D + 2) * DAY); assert.equal(m.length, 30); m.preset('all'); assert.equal(m.from, D * DAY); m.show('roblox'); assert.equal(m.to, (D + 1) * DAY);
 });
+
+test('names, ids and purchases are only in their own parts', async () => {
+  const { ids, ...data } = await collect(setup()), parts = cut(data), text = (p) => JSON.stringify(parts[p]);
+  for (const p of ['core', 'stay', 'money', 'economy', 'source', 'tech', 'play']) assert.doesNotMatch(text(p), /Mau_\d|9000000\d\d/, p);
+  assert.match(text('people'), /Mau_\d/); assert.doesNotMatch(text('play'), /"b":|robux/); assert.deepEqual(Object.keys(parts.core.series).filter((k) => /Reven|Pay/.test(k)), []); assert.deepEqual(join(Object.values(parts)).days, data.days); assert.equal(ids.length, data.records.length);
+  const anon = join([parts.core, parts.play]); assert.equal(anon.records[0].name, 'Người chơi 1'); assert.equal(anon.named, false); assert.deepEqual(anon.records[0].b, []);
+  assert.equal(cut({ ...data, includePlayers: false }).people, undefined);
+  const back = join(Object.values(parts)); assert.equal(back.records.length, data.records.length); assert.equal(back.records[5].id, data.records[5].id); assert.deepEqual(back.series, data.series);
+});
+// a store in memory instead of the server
+const shelf = () => { const box = new Map(); return { box, read: async (g, p) => (box.has(p) ? structuredClone(box.get(p)) : null), write: async (g, p, v) => { box.set(p, JSON.parse(JSON.stringify(v))); }, done: async () => {} }; };
+test('the second run adds to the first: fewer days asked, only changed players read, an erased one gone, old days kept', async () => {
+  const s = setup(), place = shelf(); await syncGame({ ...s, place }); const first = structuredClone(place.box);
+  // what Roblox has forgotten meanwhile is only in the store
+  const old = first.get('core').start - 500 * DAY; place.box.get('core').series.DailyActiveUsers.unshift([old, 77]); place.box.get('core').hourly.online.unshift([old, 5]); place.box.get('play').days['100'] = { players: 3, sessions: 3, t: 900, a: 900, x: 0, m: { OldMap: { t: 900, a: 900, d: 0, q: 0, p: 3 } } };
+  const all = await s.store.seen(), gone = all[0].id, moved = all[1]; let reads = 0, longest = 0;
+  const store = { ...s.store, seen: async () => all.filter((p) => p.id !== gone).map((p) => (p === moved ? { ...p, seen: p.seen + 60 } : p)), record: async (id) => { reads++; return s.store.record(id); } };
+  const api = { ...s.api, query: async (m, g, a, b, o) => { if (m === 'Visits' && !o?.breakdown) longest = Math.max(longest, (b - a) / DAY); return s.api.query(m, g, a, b, o); } };
+  await syncGame({ ...s, store, api, place }); const core = place.box.get('core'), play = place.box.get('play');
+  assert.equal(reads, 1); assert.ok(longest <= 62); assert.deepEqual(core.series.DailyActiveUsers[0], [old, 77]); assert.deepEqual(core.hourly.online[0], [old, 5]); assert.equal(play.days['100'].t, 900);
+  assert.equal(play.records.length, first.get('play').records.length - 1); assert.ok(!JSON.stringify([...place.box.values()]).includes(String(gone))); assert.ok(MAX_PLAYER_READS <= 2000);
+  const m = new Model(join([...place.box.values()].filter((p) => !Array.isArray(p)))); m.show('game'); m.preset('all'); assert.equal(m.telemetry.maps.find((x) => x.id === 'OldMap').t, 900); assert.equal(m.telemetry.players, null); assert.ok(m.telemetry.playerDays > 3);
+});
+test('a history that cannot be read is never written over', async () => {
+  const s = setup(), place = shelf(); let writes = 0; await assert.rejects(syncGame({ ...s, place: { ...place, read: async () => { throw new Error('500'); }, write: async () => { writes++; } } })); assert.equal(writes, 0);
+});
+test('new points win, old ones stay, a removed map keeps its numbers', () => {
+  assert.deepEqual(lay([[1, 1], [2, 2]], [[2, 9], [3, 3]]), [[1, 1], [2, 9], [3, 3]]); assert.deepEqual(layRows([{ key: 'a', points: [[1, 1]] }], [{ key: 'b', points: [[2, 5]] }]).map((r) => r.key), ['b', 'a']);
+  const days = dayTotals([{ d: { 5: { n: 1, t: 60, a: 60, m: { X: { t: 60, a: 60 } }, e: { Boss: { King: 2 } }, c: { Tokens: { i: 5 } } } }, b: [] }]); assert.deepEqual([days[5].m.X.p, days[5].e.Boss.King, days[5].c.Tokens.i], [1, 2, 5]);
+});
+test('maps come from the game itself: a new one appears, names follow, order is the door level', async () => {
+  const s = setup(), store = { ...s.store, catalog: async () => ({ at: 9, maps: { Forest: { n: 'Rừng mới', l: 1 }, Lava9: { n: 'Đảo lửa', l: 60 } } }) }, game = { ...s.game, maps: { Forest: { n: 'cũ', l: 1 }, Gone: { n: 'Map cũ', l: 3 } } };
+  const m = new Model(join(Object.values(cut(await collect({ ...s, store, game }))))); assert.deepEqual([m.mapName('Forest'), m.mapName('Lava9'), m.mapName('Gone'), m.mapName('Unknown'), m.mapName('Other')], ['Rừng mới', 'Đảo lửa', 'Map cũ', 'Ngoài các map', 'Other']);
+  assert.ok(m.choices('map').findIndex(([k]) => k === 'Lava9') > m.choices('map').findIndex(([k]) => k === 'Forest'));
+});
 test('fewer dimensions are asked when Roblox refuses the big question', async () => {
   const data = await collect(setup()); assert.deepEqual(data.cube.dims.DailyActiveUsers, ['Platform', 'Country', 'AgeGroupV2', 'IsNewUser']); assert.deepEqual(data.cube.dims.DailyRevenue, ['Platform', 'Country', 'AgeGroupV2']);
-  assert.ok(data.status.find((s) => s.name === 'Combined filters').ok);
+});
+test('settings are checked for every game', async () => {
+  const make = (codes) => (g) => ({ query: async () => { if (codes[g.id]) throw Object.assign(new Error('x'), { status: codes[g.id] }); return []; } }), games = [{ id: 'a' }, { id: 'b' }];
+  assert.deepEqual(await problems({ games }), ['no-key']); assert.deepEqual(await problems({ key: 'k', games, make: make({ a: 401 }) }), ['bad-key']); assert.deepEqual(await problems({ key: 'k', games, make: make({ b: 403 }) }), ['key-not-allowed:b']); assert.deepEqual(await problems({ key: 'k', games, make: make({}) }), []);
 });

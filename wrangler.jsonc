@@ -1,0 +1,10 @@
+{
+  // The dashboard on Cloudflare. "npm run setup" fills in the two ids below; they are addresses, not secrets.
+  "name": "studio-dashboard",
+  "main": "server/worker.js",
+  "compatibility_date": "2026-12-01",
+  "assets": { "directory": "site", "binding": "ASSETS", "run_worker_first": ["/api/*"] },
+  "d1_databases": [{ "binding": "DB", "database_name": "studio-dashboard", "database_id": "pending" }],
+  "kv_namespaces": [{ "binding": "DATA", "id": "pending" }],
+  "observability": { "enabled": true }
+}

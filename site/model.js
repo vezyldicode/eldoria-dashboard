@@ -1,10 +1,6 @@
 // The numbers behind the pages: what is selected, and the values of that selection. No drawing here.
 import { aggregate, playerIn } from './telemetry.js';
 export const DAY = 864e5;
-export const MAPS = [['Eldoria', 'Eldoria Court (sảnh)', 1], ['Forest', 'Fernfall Basin', 1], ['Fernfall4', 'Lanternfen', 8], ['Fernfall3', 'Jade Stag Valley', 18], ['Suncrest2', 'Saffron Oasis', 25], ['Suncrest5', 'Starlens Crater', 29], ['Desert', 'Suncrest Pyramid', 33], ['Suncrest4', 'Suncrest 4', 33], ['Snow2', 'Frostspan Village', 39], ['Snow5', 'Mirrorfrost Lake', 45], ['Snow4', 'Winterglass Bastion', 51], ['Lava', 'Emberfall', 55]];
-const mapNames = new Map(MAPS.map(([id, name]) => [id, name]));
-export const mapName = (id) => mapNames.get(id) ?? (id === 'Unknown' ? 'Ngoài các map' : id);
-export const mapOrder = (id) => { const i = MAPS.findIndex((m) => m[0] === id); return i < 0 ? 99 : i; };
 export const WEEK = ['Thứ hai', 'Thứ ba', 'Thứ tư', 'Thứ năm', 'Thứ sáu', 'Thứ bảy', 'Chủ nhật'];
 const weekday = (ms) => (new Date(ms).getUTCDay() + 6) % 7;
 
@@ -23,20 +19,26 @@ const isRate = (metric) => /^Forward|Rate|Fps/.test(metric);
 
 export class Model {
   constructor(data) {
-    this.data = data; this.team = false; this.tz = 'local'; this.memo = new Map(); this.scope = 'roblox';
+    this.data = data; this.parts = new Set(); this.team = false; this.tz = 'local'; this.memo = new Map(); this.scope = 'roblox';
     this.seg = Object.fromEntries(Object.keys(DIMS).map((k) => [k, new Set()])); this.game = Object.fromEntries(Object.keys(GAME).map((k) => [k, new Set()])); this.week = new Set();
     this.last = data.lastDay ?? Math.floor(data.generatedAt / DAY) * DAY; this.preset('30');
   }
   changed() { this.memo.clear(); }
   // Roblox is one day behind, the records of the game are not: those pages end today.
   preset(p) {
-    const game = this.scope === 'game', last = game ? Math.floor(this.data.generatedAt / DAY) * DAY : this.last, first = game && this.data.records?.length ? Math.floor(Math.min(...this.data.records.map((r) => r.f)) * 1000 / DAY) * DAY : (this.data.series.DailyActiveUsers ?? [])[0]?.[0] ?? last;
+    const game = this.scope === 'game', last = game ? Math.floor(this.data.generatedAt / DAY) * DAY : this.last, own = [...(this.data.records ?? []).map((r) => Math.floor((r.f * 1000) / DAY)), ...Object.keys(this.data.days ?? {}).map(Number)], first = game && own.length ? Math.min(...own) * DAY : (this.data.series.DailyActiveUsers ?? [])[0]?.[0] ?? last;
     this.range = p; this.to = last; this.from = p === 'all' ? Math.min(last, first) : last - (Number(p) - 1) * DAY; this.changed();
   }
   show(scope) { if (this.scope === scope) return; this.scope = scope; if (this.range === 'custom') this.changed(); else this.preset(this.range); }
   custom(from, to) { this.range = 'custom'; this.from = Math.min(from, to); this.to = Math.max(from, to); this.changed(); }
   clear() { for (const s of [...Object.values(this.seg), ...Object.values(this.game), this.week]) s.clear(); this.changed(); }
   keep(key, f) { if (!this.memo.has(key)) this.memo.set(key, f()); return this.memo.get(key); }
+
+  // --- the maps: whatever the game itself has reported (catalogue), plus any map that only appears in the numbers
+  map(id) { return this.data.catalog?.maps?.[id]; }
+  mapName(id) { return id === 'Unknown' ? 'Ngoài các map' : this.map(id)?.n ?? id; }
+  mapSort(a, b) { return (this.map(a)?.l ?? 1e6) - (this.map(b)?.l ?? 1e6) || Object.keys(this.data.catalog?.maps ?? {}).indexOf(a) - Object.keys(this.data.catalog?.maps ?? {}).indexOf(b); }
+  has(part) { return this.parts.has(part); }
 
   // --- which days
   get length() { return Math.round((this.to - this.from) / DAY) + 1; } // calendar days, whatever weekdays are chosen
@@ -129,21 +131,21 @@ export class Model {
 
   // --- which players (records of the game itself)
   get gameActive() { return this.scope === 'game' ? Object.entries(this.game).filter(([, s]) => s.size) : []; }
-  choices(field) { return field === 'map' ? [...new Set((this.data.records ?? []).flatMap((p) => Object.keys(p.mp ?? {})))].sort((a, b) => mapOrder(a) - mapOrder(b)).map((id) => [id, mapName(id)]) : CHOICES[field]; }
+  choices(field) { return field === 'map' ? [...new Set([...Object.keys(this.data.catalog?.maps ?? {}), ...Object.values(this.data.days ?? {}).flatMap((d) => Object.keys(d.m ?? {}))])].sort((a, b) => this.mapSort(a, b)).map((id) => [id, this.mapName(id)]) : CHOICES[field]; }
   get records() {
     if (!this.data.records) return null;
     return this.keep('records', () => {
       const f = Object.fromEntries(this.gameActive), now = this.data.generatedAt;
-      return this.data.records.filter((p) => (this.team || !p.ad) && (!f.level || f.level.has(bandOf(p.lv))) && (!f.fresh || f.fresh.has(p.f * 1000 >= this.from && p.f * 1000 < this.to + DAY ? 'new' : 'old')) && (!f.pay || f.pay.has(p.b?.length ? 'yes' : 'no')) && (!f.alive || f.alive.has(now - p.l * 1000 > 14 * DAY ? 'gone' : 'yes')));
+      return this.data.records.filter((p) => (this.team || !p.ad) && (!f.level || f.level.has(bandOf(p.lv))) && (!f.fresh || f.fresh.has(p.f * 1000 >= this.from && p.f * 1000 < this.to + DAY ? 'new' : 'old')) && (!f.pay || f.pay.has(p.paid || p.b?.length ? 'yes' : 'no')) && (!f.alive || f.alive.has(now - p.l * 1000 > 14 * DAY ? 'gone' : 'yes')));
     });
   }
   get only() { return { keep: (day) => this.counts(day * DAY), maps: this.scope === 'game' && this.game.map.size ? this.game.map : null }; }
   get telemetry() {
     return this.keep('telemetry', () => {
-      if (this.records) return { ...aggregate(this.records, this.from / DAY, this.to / DAY, { now: this.data.generatedAt / 1000, ...this.only }), exact: true };
-      const all = this.data.telemetry; if (!all) return null;
-      const key = Object.keys(all).map(Number).sort((a, b) => Math.abs(a - this.length) - Math.abs(b - this.length))[0];
-      return { ...all[key], exact: key === this.length };
+      // the archive counts everybody but the team, so it can only fill in when nobody is filtered out
+      const plain = !this.team && this.gameActive.every(([f]) => f === 'map'), kept = plain ? this.data.days : null;
+      if (!this.records && !Object.keys(kept ?? {}).length) return null;
+      return aggregate(this.records, this.from / DAY, this.to / DAY, { now: this.data.generatedAt / 1000, kept, ...this.only });
     });
   }
   people() { return this.keep('people', () => (this.records ?? []).map((p) => playerIn(p, this.from / DAY, this.to / DAY, this.only))); }
