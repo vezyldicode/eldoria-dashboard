@@ -18,5 +18,12 @@
     "telemetry": true,
     "gameOnly": true,
     "maps": {}
+  },
+  {
+    "id": "eldoria-test",
+    "name": "Eldoria Testing Realm",
+    "universe": 10793966655,
+    "telemetry": true,
+    "maps": {}
   }
 ]

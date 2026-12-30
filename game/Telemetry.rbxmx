@@ -25,7 +25,7 @@
 -- really paid, set attribute ExactPurchases = true here and fire, once per receipt, in ProcessReceipt just before "return granted":
 --   game.ServerStorage.TelemetryPurchase:Fire(receipt.PlayerId, receipt.CurrencySpent, receipt.ProductId, tostring(receipt.PurchaseId))
 
-local GAMES = {[10793965798] = "public game", [10776624061] = "Dev Server"}
+local GAMES = {[10793965798] = "public game", [10776624061] = "Dev Server", [10793966655] = "Testing Realm"}
 
 local env = ... or {} -- a test passes its own services here; a real Script gets nothing
 local function service(name) return env[name] or game:GetService(name) end
