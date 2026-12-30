@@ -34,7 +34,7 @@ Mở địa chỉ vừa in ra **ngay**, nhập mã thiết lập, chọn tên v�
 1. Mở game chính trong Studio, tạo một **Script** tên `Telemetry` trong `ServerScriptService`.
 2. Dán toàn bộ [`game/Telemetry.server.luau`](game/Telemetry.server.luau) vào, rồi publish.
 
-Nó chỉ chạy ở game chính; ở Dev Server và trong Studio nó tự tắt.
+Cách nhanh: kéo file [`game/Telemetry.rbxmx`](game/Telemetry.rbxmx) thả vào `ServerScriptService`. Script chỉ ghi trên server thật của các game trong bảng `GAMES` ở đầu file (game chính và Dev Server, mỗi game một kho riêng); trong Studio nó tự tắt.
 
 ### 5. Xóa dữ liệu theo yêu cầu của người chơi
 
@@ -64,7 +64,7 @@ Người mới bấm *Xin quyền vào*, chọn tên và mật khẩu, rồi ch�
 
 *Xuất* tạo một file `.xlsx` với mọi số bạn được xem. Bất kỳ game nào có file cùng cấu trúc đều mở lại được ở đây (bấm tên game → *Mở file Excel*). *Tải file mẫu* cho cấu trúc trống, sheet `HuongDan` giải thích từng cột. Quản trị có thể *Lưu cho cả đội*. Lọc kết hợp nhiều bộ lọc không nằm trong file.
 
-Đồng bộ tự động thêm một game: thêm một mục vào [`games.json`](games.json), cho khóa API quyền đọc game đó, và đổi `LIVE` trong bản script của game đó.
+Đồng bộ tự động thêm một game: thêm một mục vào [`games.json`](games.json) (`since` là ngày tạo game, để lần đầu không hỏi thừa), cho khóa API quyền đọc game đó, và thêm mã universe vào `GAMES` trong script. Game thử nghiệm không cần số của Roblox thì thêm `"gameOnly": true`: dashboard chỉ đọc số do script ghi, và bỏ qua game đó nếu khóa chưa có quyền.
 
 ## Khi game có thêm nội dung
 

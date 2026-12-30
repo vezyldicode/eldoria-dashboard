@@ -3,11 +3,20 @@
     "id": "eldoria",
     "name": "Eldoria RPG",
     "universe": 10793965798,
+    "since": "2026-12-24",
     "telemetry": true,
     "maps": {
       "Eldoria": { "n": "Eldoria Court", "l": 1 }, "Forest": { "n": "Fernfall Basin", "l": 1 }, "Fernfall4": { "n": "Lanternfen", "l": 8 },
       "Fernfall3": { "n": "Jade Stag Valley", "l": 18 }, "Suncrest2": { "n": "Saffron Oasis", "l": 25 }, "Suncrest5": { "n": "Starlens Crater", "l": 29 },
       "Desert": { "n": "Suncrest Pyramid", "l": 33 }, "Snow2": { "n": "Frostspan Village", "l": 39 }, "Snow5": { "n": "Mirrorfrost Lake", "l": 45 }, "Snow4": { "n": "Winterglass Bastion", "l": 51 }
     }
+  },
+  {
+    "id": "eldoria-dev",
+    "name": "Eldoria Dev Server",
+    "universe": 10776624061,
+    "telemetry": true,
+    "gameOnly": true,
+    "maps": {}
   }
 ]

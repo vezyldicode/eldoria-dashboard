@@ -37,7 +37,7 @@ export async function collect({ game, key, includePlayers = false, old = null, i
     }
   };
   const info = (await pub(game.universe)) || old?.public || null;
-  const end = utcDay(now) + DAY, born = Math.max(end - cfg.ROBLOX_DAYS * DAY, info?.created ? utcDay(Date.parse(info.created)) : 0);
+  const end = utcDay(now) + DAY, born = Math.max(end - cfg.ROBLOX_DAYS * DAY, utcDay(Date.parse(game.since ?? info?.created ?? 0))); // a private game does not tell its birthday, so games.json may
   const known = (m) => old?.series?.[m]?.length;
   // where to begin: the whole past for a number that is not stored yet, else only the days Roblox may still correct
   const since = (stored) => (stored ? Math.max(born, end - cfg.RECENT_DAYS * DAY) : born);
@@ -53,6 +53,12 @@ export async function collect({ game, key, includePlayers = false, old = null, i
     revenueSource: old?.revenueSource, products: old?.products, acquisition: old?.acquisition, firstSession: old?.firstSession, thumbs: old?.thumbs };
   const jobs = [], run = (...args) => { const p = ask(...args); jobs.push(p); return p; };
 
+  // A test game: nobody asks Roblox about it, only what its own script has written. Without the right to read that, it is left out.
+  if (game.gameOnly) {
+    data.gameOnly = true; await players(data, { game, store, old, ids, nameOf, ask });
+    const refused = status.find((s) => !s.ok); if (refused) throw Object.assign(new Error(refused.error), { quiet: true });
+    log(`${game.name}: read`); return data;
+  }
   // the first question also tells whether the key works at all
   const people = await ask('DailyActiveUsers', () => spread('DailyActiveUsers', since(known('DailyActiveUsers'))), []);
   const first = status.at(-1);
@@ -182,7 +188,7 @@ async function players(data, { game, store, old, ids, nameOf, ask }) {
 export async function problems({ key, games, make = (g) => analytics(key, g.universe) }) {
   if (!key) return ['no-key'];
   const found = [];
-  for (const g of games) try { await make(g).query('DailyActiveUsers', 'OneDay', utcDay(Date.now()) - 7 * DAY, utcDay(Date.now())); } catch (e) {
+  for (const g of games.filter((y) => !y.gameOnly)) try { await make(g).query('DailyActiveUsers', 'OneDay', utcDay(Date.now()) - 7 * DAY, utcDay(Date.now())); } catch (e) {
     if (e.status === 401) return ['bad-key']; if (e.status === 403) found.push(`key-not-allowed:${g.id}`); else console.log(`::notice::key check: HTTP ${e.status} ${e.message}`);
   }
   return found;
@@ -223,7 +229,7 @@ if (import.meta.filename === process.argv[1]) {
   for (const w of wrong) console.log(`::error::${w}`);
   let failed = wrong.length > 0;
   if (!wrong.some((w) => !w.includes(':'))) for (const game of games.filter((g) => !wrong.includes(`key-not-allowed:${g.id}`))) {
-    try { const d = await syncGame({ game, key, place: server(DASH_URL, SYNC_TOKEN), includePlayers: /^\s*true\s*$/i.test(INCLUDE_PLAYERS ?? '') }); for (const s of d.status.filter((x) => !x.ok)) console.log(`::notice::${game.id}: ${s.name}: ${s.error}`); } catch (e) { failed = true; console.log(`::error::${game.id}: ${e.message}`); }
+    try { const d = await syncGame({ game, key, place: server(DASH_URL, SYNC_TOKEN), includePlayers: /^\s*true\s*$/i.test(INCLUDE_PLAYERS ?? '') }); for (const s of d.status.filter((x) => !x.ok)) console.log(`::notice::${game.id}: ${s.name}: ${s.error}`); } catch (e) { if (e.quiet) { console.log(`::notice::${game.id} is left out: ${e.message}`); continue; } failed = true; console.log(`::error::${game.id}: ${e.message}`); }
   }
   process.exit(failed ? 1 : 0);
 }

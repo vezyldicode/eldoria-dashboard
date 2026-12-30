@@ -4,7 +4,7 @@
   "main": "server/worker.js",
   "compatibility_date": "2026-12-01",
   "assets": { "directory": "site", "binding": "ASSETS", "run_worker_first": ["/api/*"] },
-  "d1_databases": [{ "binding": "DB", "database_name": "studio-dashboard", "database_id": "pending" }],
-  "kv_namespaces": [{ "binding": "DATA", "id": "pending" }],
+  "d1_databases": [{ "binding": "DB", "database_name": "studio-dashboard", "database_id": "3b4b6510-e973-4cd4-91a6-dd99d01f0fd6" }],
+  "kv_namespaces": [{ "binding": "DATA", "id": "75e1baa406624c3d8a1c310a0996f663" }],
   "observability": { "enabled": true }
 }

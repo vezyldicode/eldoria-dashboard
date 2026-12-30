@@ -18,13 +18,14 @@
 --       if count then count:Fire(player, "Boss kill", "Ice Queen") end          -- optional 4th value: an amount, default 1
 --     A new name appears on the dashboard page "Sự kiện trong game" by itself. Labels are kinds (a boss, an item), never player names.
 --
--- Runs only in the public game (LIVE). In the Dev Server, the Trading HUB test game and Studio it does nothing at all.
+-- Runs only in the games listed in GAMES, on real servers. In Studio, and in any other game this place is copied to, it does nothing.
+-- Each game has its own data stores, so numbers of the Dev Server never mix with those of the public game.
 -- Off switch: attribute Enabled = false on this script.
 -- Exact Robux: by default a purchase is seen through Roblox's "prompt finished" signal and valued at the list price. For the price that was
 -- really paid, set attribute ExactPurchases = true here and fire, once per receipt, in ProcessReceipt just before "return granted":
 --   game.ServerStorage.TelemetryPurchase:Fire(receipt.PlayerId, receipt.CurrencySpent, receipt.ProductId, tostring(receipt.PurchaseId))
 
-local LIVE = 10793965798
+local GAMES = {[10793965798] = "public game", [10776624061] = "Dev Server"}
 
 local env = ... or {} -- a test passes its own services here; a real Script gets nothing
 local function service(name) return env[name] or game:GetService(name) end
@@ -34,7 +35,7 @@ local Marketplace, ServerStorage = service("MarketplaceService"), service("Serve
 local ServerScriptService = service("ServerScriptService")
 local clock, now = env.clock or os.clock, env.now or os.time
 
-if not env.test and (game.GameId ~= LIVE or RunService:IsStudio() or script:GetAttribute("Enabled") == false) then return end
+if not env.test and (not GAMES[game.GameId] or RunService:IsStudio() or script:GetAttribute("Enabled") == false) then return end
 
 local TICK = 5            -- seconds between two looks at a player
 local LOG_EVERY = 60      -- Gold / Gems are summed this long before one economy event is sent

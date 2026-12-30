@@ -127,3 +127,12 @@ test('settings are checked for every game', async () => {
   const make = (codes) => (g) => ({ query: async () => { if (codes[g.id]) throw Object.assign(new Error('x'), { status: codes[g.id] }); return []; } }), games = [{ id: 'a' }, { id: 'b' }];
   assert.deepEqual(await problems({ games }), ['no-key']); assert.deepEqual(await problems({ key: 'k', games, make: make({ a: 401 }) }), ['bad-key']); assert.deepEqual(await problems({ key: 'k', games, make: make({ b: 403 }) }), ['key-not-allowed:b']); assert.deepEqual(await problems({ key: 'k', games, make: make({}) }), []);
 });
+test('a test game asks Roblox nothing, and is left out quietly without the right to read it', async () => {
+  const s = setup(), place = shelf(), game = { ...s.game, gameOnly: true }; let asked = 0; const api = { query: async () => { asked++; return []; } };
+  await syncGame({ ...s, api, game, place }); assert.equal(asked, 0); const m = new Model(join([...place.box.values()].filter((p) => !Array.isArray(p)))); m.show('game'); assert.ok(m.telemetry.maps.length > 3); assert.equal(m.data.gameOnly, true);
+  const closed = shelf(); await assert.rejects(syncGame({ ...s, api, game, place: closed, store: { ...s.store, seen: async () => { throw Object.assign(new Error('no'), { status: 403 }); } } }), (e) => e.quiet === true); assert.equal(closed.box.size, 0);
+});
+test('a private game without a public birthday is not asked about years before it existed', async () => {
+  const s = setup(); let earliest = Infinity, n = 0; const api = { ...s.api, query: async (m, g, a, b, o) => { earliest = Math.min(earliest, a); n++; return s.api.query(m, g, a, b, o); } }, since = new Date(s.now - 5 * DAY).toISOString().slice(0, 10);
+  await collect({ ...s, api, pub: async () => null, game: { ...s.game, since } }); assert.equal(earliest, Date.parse(since)); assert.ok(n < 170, String(n));
+});

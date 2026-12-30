@@ -17,7 +17,8 @@ const ui = { person: null, event: null, currency: null, sort: ['seconds', -1], f
 let me = null, games = [], game = null, m = null, P = {}, page = 'tong-quan', content, bar, notes = [];
 const local = new Map(); // games opened from a file, only on this computer
 
-const can = (p) => (p === 'thanh-vien' ? !!me?.admin : (!me?.rights || me.rights.includes(p) || (game?.source === 'file' && p in PAGES)) && (!m || PAGES[p]?.needs.some((n) => n !== 'core' && m.has(n)) || PAGES[p]?.needs.length === 1 || p === 'tong-quan'));
+const OWN = ['map', 'su-kien', 'kinh-te', 'nguoi-choi', 'nguon']; // a test game has only what its own script writes
+const can = (p) => (p === 'thanh-vien' ? !!me?.admin : (!m?.data.gameOnly || OWN.includes(p)) && (!me?.rights || me.rights.includes(p) || (game?.source === 'file' && p in PAGES)) && (!m || PAGES[p]?.needs.some((n) => n !== 'core' && m.has(n)) || PAGES[p]?.needs.length === 1 || p === 'tong-quan'));
 const x = { ui, can, go: (p) => { location.hash = p; }, open: (id) => { ui.person = id; if (page === 'nguoi-choi') { redraw(); scrollTo(0, 0); } else location.hash = 'nguoi-choi'; }, redraw: () => redraw(), get m() { return m; } };
 const allowed = () => GROUPS.flatMap(([, l]) => l).filter(can);
 
