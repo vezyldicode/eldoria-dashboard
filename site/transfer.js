@@ -10,6 +10,15 @@ const short = (m) => SHORT[m] ?? m, long = (m, known) => METRIC[m] ?? known.get(
 const LISTS = { revenue_source: 'revenueSource', products: 'products', acquisition: 'acquisition', first_session: 'firstSession' };
 const D = { title: 'date', type: 'date' }, h = (...t) => t.map((x) => (x === 'date' ? D : ['time', 'first', 'last', 'start'].includes(x) ? { title: x, type: 'time', width: 18 } : { title: x }));
 
+// How a player grows (see progress.js) as plain rows: kind, key, field, amount. boss_first = the first victory.
+const flat = (kind, key, o) => Object.entries(o ?? {}).filter(([, v]) => typeof v === 'number').map(([f, v]) => [kind, key, f, v]);
+const growthRows = (p) => [...flat('watched', null, p.a), ...(p.rt ?? []).flatMap((r, i) => flat('rebirth', i + 1, r)), ...Object.entries(p.hg ?? {}).map(([h, g]) => ['gold_hour', +h, null, g]), ...['l1', 'l2'].flatMap((k) => Object.entries(p[k] ?? {}).flatMap(([l, o]) => flat(k === 'l1' ? 'level' : 'level_later', +l, o))), ...Object.entries(p.bo ?? {}).flatMap(([id, b]) => [...flat('boss', id, b), ...flat('boss_first', id, b.w)])];
+function growthRead(p, kind, key, field, v) {
+  if (key in Object.prototype) return; // a file from anywhere: no key may reach into the language itself
+  const set = (o, k) => { (o[k] ??= {})[field] = v; };
+  if (kind === 'watched') set(p, 'a'); else if (kind === 'rebirth') set((p.rt ??= []), key - 1); else if (kind === 'gold_hour') (p.hg ??= {})[key] = v; else if (kind === 'level') set((p.l1 ??= {}), key); else if (kind === 'level_later') set((p.l2 ??= {}), key); else if (kind === 'boss') set((p.bo ??= {}), key); else if (kind === 'boss_first') set(((p.bo ??= {})[key] ??= {}), 'w');
+}
+
 export const GUIDE = [
   ['Game', 'Bắt buộc. key | value: format, version, name', 'Giữ nguyên format và version; name là tên game'],
   ['Daily', 'Mỗi ngày một dòng (giờ UTC)', 'players = người chơi trong ngày; sessions = số phiên; hours = tổng giờ chơi; robux; payers = người chi tiền; d1, d7, d30 từ 0 đến 1'],
@@ -23,7 +32,8 @@ export const GUIDE = [
   ['GameDays', 'Tổng mỗi ngày do game ghi', 'thời gian tính bằng giây; active = lúc thật sự chơi'],
   ['MapDays', 'Từng map mỗi ngày', 'players = số người đã vào map trong ngày'],
   ['Killers, Events, Currencies, GameHours', 'Chi tiết thêm do game ghi', ''],
-  ['Players, PlayerDays, PlayerMaps, PlayerBuys, PlayerProgress, PlayerSessions', 'Từng người chơi, không bắt buộc', 'player là mã nối các sheet với nhau. Dữ liệu cá nhân: chỉ dùng trong đội'],
+  ['Bosses', 'Danh sách boss', 'map = id của map có boss'],
+  ['Players, PlayerDays, PlayerMaps, PlayerBuys, PlayerProgress, PlayerGrowth, PlayerSessions', 'Từng người chơi, không bắt buộc', 'player là mã nối các sheet với nhau. Dữ liệu cá nhân: chỉ dùng trong đội'],
 ];
 
 export async function exportGame(data, { from = -Infinity, to = Infinity, players = true } = {}) {
@@ -42,6 +52,7 @@ export async function exportGame(data, { from = -Infinity, to = Infinity, player
   put('Benchmarks', ['metric', 'p10', 'p50', 'p90', 'better'], Object.entries(data.bench ?? {}).map(([m, b]) => [short(m), b.p10, b.p50, b.p90, b.objective === 'min' ? 'low' : 'high']));
   put('Unique', ['days', 'period', 'metric', 'people'], Object.entries(data.windows ?? {}).flatMap(([d, w]) => Object.entries(w).flatMap(([p, list]) => Object.entries(list).map(([m, v]) => [+d, p, short(m), v]))));
   put('Maps', ['id', 'name', 'level'], Object.entries(data.catalog?.maps ?? {}).map(([id, m]) => [id, m.n, m.l]));
+  put('Bosses', ['id', 'name', 'map'], Object.entries(data.catalog?.bosses ?? {}).map(([id, b]) => [id, b.n, b.m]));
   const days = Object.entries(data.days ?? {}).filter(([k]) => inside(day(k))).sort((a, b) => a[0] - b[0]), sub = (f) => days.flatMap(([k, d]) => f(d).map((r) => [day(k), ...r]));
   put('GameDays', ['date', 'players', 'sessions', 'seconds', 'active', 'deaths', 'quits_after_death', 'gold_in', 'gold_out', 'gems_in', 'gems_out', 'robux'], days.map(([k, d]) => [day(k), d.players, d.sessions, d.t, d.a, d.x, d.qd, d.gi, d.go, d.mi, d.mo, d.robux]));
   put('MapDays', ['date', 'map', 'seconds', 'active', 'deaths', 'quits', 'players'], sub((d) => Object.entries(d.m ?? {}).map(([id, m]) => [id, m.t, m.a, m.d, m.q, m.p])));
@@ -57,6 +68,7 @@ export async function exportGame(data, { from = -Infinity, to = Infinity, player
     put('PlayerMaps', ['player', 'date', 'map', 'seconds', 'active', 'deaths', 'quits'], each((d) => Object.entries(d.m ?? {}).map(([id, m]) => [id, m.t, m.a, m.d, m.q])));
     if (data.priced) put('PlayerBuys', ['player', 'time', 'robux', 'item'], R.flatMap((p) => (p.b ?? []).filter((b) => inside(ms(b.t))).map((b) => [p.id, ms(b.t), b.r, b.n ?? b.k])));
     put('PlayerProgress', ['player', 'kind', 'key', 'seconds'], R.flatMap((p) => [...Object.entries(p.up ?? {}).map(([l, s]) => [p.id, 'level', +l, s]), ...Object.entries(p.mp ?? {}).map(([m, s]) => [p.id, 'map', m, s])]));
+    put('PlayerGrowth', ['player', 'kind', 'key', 'field', 'amount'], R.flatMap((p) => growthRows(p).map((r) => [p.id, ...r])));
     put('PlayerSessions', ['player', 'start', 'seconds', 'active', 'map', 'level_from', 'level_to', 'deaths', 'end'], R.flatMap((p) => (p.s ?? []).filter((s) => inside(ms(s.t))).map((s) => [p.id, ms(s.t), s.e, s.a, s.m, s.l0, s.l1, s.d, s.x])));
   }
   sheets.push({ name: 'HuongDan', head: [{ title: 'sheet', width: 34 }, { title: 'nội dung', width: 46 }, { title: 'cách điền', width: 90 }], rows: GUIDE });
@@ -90,6 +102,7 @@ export async function importGame(bytes) {
   each('Funnel', (r) => { let f = data.funnels.find((x) => x.name === r.funnel); if (!f) data.funnels.push((f = { name: r.funnel, steps: [] })); f.steps.push({ step: num(r.step), name: String(r.name ?? r.step), users: { 7: num(r.users_7) ?? 0, 30: num(r.users_30) ?? 0, 90: num(r.users_90) ?? 0 } }); });
   each('Benchmarks', (r) => { data.bench[long(String(r.metric), known)] = { objective: r.better === 'low' ? 'min' : 'max', ...Object.fromEntries(['p10', 'p50', 'p90'].flatMap((p) => (num(r[p]) == null ? [] : [[p, num(r[p])]]))) }; });
   each('Unique', (r) => { if (num(r.people) != null) ((data.windows[r.days] ??= {})[r.period] ??= {})[long(String(r.metric), known)] = num(r.people); });
+  each('Bosses', (r) => { if (r.id != null) (data.catalog.bosses ??= {})[String(r.id)] = { n: String(r.name ?? r.id), m: String(r.map ?? '') }; });
   each('Maps', (r) => { if (r.id != null) data.catalog.maps[String(r.id)] = { n: String(r.name ?? r.id), l: num(r.level) ?? 1 }; });
   const dayRow = (v) => { const t = date(v); return t == null ? null : (data.days[t / DAY] ??= { players: 0, sessions: 0, t: 0, a: 0, x: 0, robux: 0, h: {}, m: {}, k: {}, c: {}, e: {} }); }, z = (v) => num(v) ?? 0;
   each('GameDays', (r) => { const d = dayRow(r.date); if (d) Object.assign(d, { players: z(r.players), sessions: z(r.sessions), t: z(r.seconds), a: z(r.active), x: z(r.deaths), qd: z(r.quits_after_death), gi: z(r.gold_in), go: z(r.gold_out), mi: z(r.gems_in), mo: z(r.gems_out), robux: z(r.robux) }); });
@@ -105,6 +118,7 @@ export async function importGame(bytes) {
     each('PlayerMaps', (r) => { const d = on(r); if (d) d.m[String(r.map)] = { t: z(r.seconds), a: z(r.active), d: z(r.deaths), q: z(r.quits) }; });
     each('PlayerBuys', (r) => { const t = when(r.time); if (t != null) by.get(String(r.player))?.b.push({ t: t / 1000, r: z(r.robux), k: String(r.item ?? '?'), n: String(r.item ?? '?') }); });
     each('PlayerProgress', (r) => { const p = by.get(String(r.player)); if (p) p[r.kind === 'map' ? 'mp' : 'up'][String(r.key)] = z(r.seconds); });
+    each('PlayerGrowth', (r) => { const p = by.get(String(r.player)); if (p) growthRead(p, String(r.kind), String(r.key ?? ''), String(r.field ?? ''), z(r.amount)); });
     each('PlayerSessions', (r) => { const t = when(r.start); if (t != null) by.get(String(r.player))?.s.push({ t: t / 1000, e: z(r.seconds), a: z(r.active), m: r.map == null ? 'Unknown' : String(r.map), l0: num(r.level_from), l1: num(r.level_to), d: z(r.deaths), ...(r.end && { x: r.end }) }); });
     for (const p of by.values()) { const k = Object.keys(p.d).map(Number); p.f ??= Math.min(...k, data.generatedAt / DAY) * 86400; p.l ??= Math.max(...k, p.f / 86400) * 86400; p.s.sort((a, b) => a.t - b.t); }
     data.records = [...by.values()]; data.named = data.priced = true; data.playerSync = { known: by.size, loaded: by.size, waiting: 0, team: data.records.filter((p) => p.ad).length, newest: Math.max(...data.records.map((p) => p.l)) };

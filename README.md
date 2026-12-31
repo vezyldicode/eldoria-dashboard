@@ -74,6 +74,15 @@ Người mới bấm *Xin quyền vào*, chọn tên và mật khẩu, rồi ch�
 | Map mới | Không gì. Map có tag `MapZone`, `MapId`, `MapName` tự hiện với tên và cấp mở. Đừng dùng lại `MapId` cũ cho map khác |
 | Loại tiền mới | Không gì, nếu là một số trong `leaderstats` |
 | Thứ khác đáng đếm (hạ boss, chế tạo, chế độ mới) | Một dòng ở server, xem đầu file script. Tên mới tự hiện ở trang *Sự kiện trong game* |
+| Boss mới | Không gì, nếu boss có trong `DropTables.bosses`: tên và cấp mở map tự tới dashboard |
+
+## Biểu đồ tiến độ
+
+Trang *Người chơi* → *Biểu đồ tiến độ*: cấp theo giờ chơi, phút mỗi cấp, số lần chết để hạ boss, rebirth, Mythic, Secret và Gold. Thuật toán nằm trong [`site/progress.js`](site/progress.js).
+
+- **Đường khả quan** (nét đứt) là trung bình của 30% người giỏi nhất. Mỗi người được xếp hạng trên cả biểu đồ, không phải riêng từng điểm. Mỗi điểm cần ít nhất 3 người.
+- Chỉ tính người được ghi từ cấp 1. Riêng phút mỗi cấp tính được cả người vào sau.
+- Mythic, Secret do `InventoryService.AddItem` báo. Đồ thêm với `silentGrant` (mua bằng Gems, quà, admin) không tính.
 
 ## Lưu bao lâu
 

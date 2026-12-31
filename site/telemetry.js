@@ -1,6 +1,7 @@
 // Turns the per-player records (game/Telemetry.server.luau) into the numbers of a period. Used by the sync AND by the browser,
 // so both always count the same way. A record: d[day] = {n sessions, t/a seconds played/active, x deaths, qd quits after a death,
 // h[hour] seconds, m[map] = {t, a, d, q}, k[killer], gi/go gold in/out, mi/mo gems in/out, c[currency] = {i, o}, e[event][label]};
+// a, rt, hg, l1, l2, bo = how the player grows, see progress.js;
 // o = sums of days too old to keep one by one; b purchases; s sessions; up/mp play time at the first time a level / map was reached.
 export const DAY = 86400;
 export const dayOf = (seconds) => Math.floor(seconds / DAY);

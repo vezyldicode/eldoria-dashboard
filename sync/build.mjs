@@ -158,7 +158,7 @@ export async function combined(api, start, end, has = () => true) {
 async function players(data, { game, store, old, ids, nameOf, ask }) {
   // The maps: what the game itself has written wins, removed maps keep their name.
   const found = await ask('Map catalogue', () => store.catalog(), null);
-  data.catalog = { maps: { ...game.maps, ...old?.catalog?.maps, ...found?.maps }, live: found?.at ?? old?.catalog?.live ?? null };
+  data.catalog = { maps: { ...game.maps, ...old?.catalog?.maps, ...found?.maps }, bosses: { ...old?.catalog?.bosses, ...found?.bosses }, live: found?.at ?? old?.catalog?.live ?? null };
   data.days = old?.days ?? {};
   const list = await ask('Player records: list', () => store.seen(cfg.MAX_PLAYERS), null);
   if (!list) { data.records = old?.records; data.ids = ids; return; }

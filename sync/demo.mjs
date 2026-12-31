@@ -8,6 +8,7 @@ const DAY = 864e5;
 export function demo({ now = Date.UTC(2026, 11, 30, 15), length = 120, count = 260 } = {}) {
   let seed = 42;
   const rnd = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 2 ** 32; };
+  let seed2 = 7; const luck = () => { seed2 = (seed2 * 1664525 + 1013904223) >>> 0; return seed2 / 2 ** 32; }; // apart, so that the older numbers stay as they are
   const around = (v, part = .1) => v * (1 + (rnd() - .5) * 2 * part);
   const today = Math.floor(now / DAY), begin = today - length + 1;
   const weekend = (d) => [1.25, .84, .82, .86, .92, 1.12, 1.34][(d + 4) % 7];
@@ -31,6 +32,7 @@ export function demo({ now = Date.UTC(2026, 11, 30, 15), length = 120, count = 2
   const MAPS = ['Eldoria', 'Forest', 'Fernfall4', 'Fernfall3', 'Suncrest2', 'Suncrest5', 'Desert', 'Snow2', 'Snow5', 'Snow4'];
   const DOOR = [1, 1, 8, 18, 25, 29, 33, 39, 45, 51];
   const KILLERS = ['Goblin', 'Briar Wolf', 'Jade Stag', 'Lantern Wisp', 'Caravan Sentinel', 'Aether Crystal', 'Desert King', 'Frost Warden', 'Mirror Knight', 'Ice Queen'];
+  const BOSS = { Fernfall3: ['GoblinKing', 18], Desert: ['DesertKing', 33], Snow4: ['IceQueen', 51] };
   const COHORT = [1, .19, .13, .1, .085, .072, .063, .056, .051, .047, .044];
 
   const api = {
@@ -98,7 +100,7 @@ export function demo({ now = Date.UTC(2026, 11, 30, 15), length = 120, count = 2
   const PRODUCTS = [['14-Day Royal Pass', 249], ['80 Gems', 199], ['25 Gems', 79], ['x2 Luck Drops', 399], ['Luck Potion', 49], ['Dawnwing Set', 299]];
   for (let i = 1; i <= count; i++) {
     const loyal = rnd() ** 2.2, start = begin + Math.floor(rnd() * length), payer = rnd() < .05 + loyal * .2;
-    const p = { v: 1, f: start * 86400 + Math.floor(rnd() * 86400), lv: 1, rb: 0, pw: 0, g: 0, gm: 0, d: {}, b: [], s: [], up: {}, mp: {} };
+    const p = { v: 1, f: start * 86400 + Math.floor(rnd() * 86400), lv: 1, rb: 0, pw: 0, g: 0, gm: 0, d: {}, b: [], s: [], up: {}, mp: {}, a: { l: 1, r: 0, t: 0 }, hg: {}, l1: {}, l2: {}, bo: {} }, skill = .6 + luck() * .9;
     let total = 0, gold = 300, chance = 1;
     for (let d = start; d <= today; d++) {
       if (rnd() > chance) { chance = Math.max(.03 * loyal, chance * .97); if (chance < .012) break; continue; }
@@ -112,9 +114,12 @@ export function demo({ now = Date.UTC(2026, 11, 30, 15), length = 120, count = 2
         const row = (day.m[id] ??= { t: 0, a: 0, d: 0, q: 0 }); row.t += part; row.a += Math.round(part * (m ? .9 : .45));
         if (m) {
           const deaths = Math.floor(part / 600 * rnd() * (m === 3 || m === 6 ? 3.4 : 1.5)); row.d += deaths; day.x += deaths; if (deaths) { const k = KILLERS[Math.min(9, m - 1 + Math.floor(rnd() * 2))]; day.k[k] = (day.k[k] ?? 0) + deaths; }
-          total += part; const gain = Math.floor(part / (90 + p.lv * 14) + rnd() * .8);
-          for (let g = 0; g < gain && p.lv < 60; g++) { p.lv++; p.up[p.lv] = total; }
-          day.gi += Math.round(part * (2 + p.lv * .5));
+          const from = total; total += part; const gain = Math.floor(part * skill / (90 + p.lv * 14) + rnd() * .8);
+          for (let g = 0; g < gain && p.lv < 60; g++) { p.lv++; p.up[p.lv] ??= Math.round(from + (part * (g + 1)) / gain); }
+          const gold = Math.round(part * (2 + p.lv * .5)), here = ((p.rb ? p.l2 : p.l1)[p.lv] ??= {}), hour = Math.floor(total / 3600), boss = BOSS[id]; day.gi += gold; here.g = (here.g ?? 0) + gold; p.hg[hour] = (p.hg[hour] ?? 0) + gold;
+          if (p.lv > 20 && luck() < .02 * skill) here.y = (here.y ?? 0) + 1; if (p.lv > 35 && luck() < .003 * skill) here.s = (here.s ?? 0) + 1;
+          if (boss) { const b = (p.bo[boss[0]] ??= { x: 0, n: 0 }), over = p.lv > boss[1] + 10; b.l = p.lv; b.x += Math.floor(luck() * (over ? 2 : 5) / skill); if (luck() < (over ? .9 : .45) * skill) { if (b.w) b.r = (b.r ?? 0) + b.x; else b.w = { l: p.lv, x: b.x, s: total }; b.n++; b.x = 0; } }
+          if (p.lv >= 45 && luck() < .12) { (p.rt ??= []).push({ s: total, l: p.lv }); p.rb++; p.lv = 1; }
         } else { total += part; const cost = Math.round((gold + day.gi) * rnd() * .8); day.go = Math.min(day.gi + gold, day.go + cost); }
         rest -= part; last = id;
       }
@@ -129,7 +134,7 @@ export function demo({ now = Date.UTC(2026, 11, 30, 15), length = 120, count = 2
   return {
     now, api, log: () => {}, includePlayers: true, game: { id: 'mau', name: 'Game mẫu', universe: 1, telemetry: true, maps: {} },
     pub: async () => ({ name: 'Game mẫu', visits: 214_000, favorites: 5_120, playing: 137, up: 1840, down: 212, created: new Date(begin * DAY).toISOString(), updated: new Date(now - 2 * DAY).toISOString(), genre: 'RPG' }),
-    store: { catalog: async () => ({ v: 1, at: now / 1000, maps: Object.fromEntries(Object.entries(MAPS_NOW).map(([id, [n, l]]) => [id, { n, l }])) }), seen: async () => [...people].map(([id, p]) => ({ id, seen: p.l })).sort((a, b) => b.seen - a.seen), record: async (id) => structuredClone(people.get(id)) },
+    store: { catalog: async () => ({ v: 1, at: now / 1000, maps: Object.fromEntries(Object.entries(MAPS_NOW).map(([id, [n, l]]) => [id, { n, l }])), bosses: { GoblinKing: { n: 'Jade Stag Guardian', m: 'Fernfall3' }, DesertKing: { n: 'Desert King', m: 'Desert' }, IceQueen: { n: 'Ice Queen', m: 'Snow4' }, Ashenhorn: { n: 'Ashenhorn', m: 'Lava' } } }), seen: async () => [...people].map(([id, p]) => ({ id, seen: p.l })).sort((a, b) => b.seen - a.seen), record: async (id) => structuredClone(people.get(id)) },
     nameOf: async (ids) => Object.fromEntries(ids.map((id) => [id, `Mau_${String(id - 900000000).padStart(3, '0')}`])),
   };
 }

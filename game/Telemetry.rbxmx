@@ -9,6 +9,14 @@
 --      Fixed key pattern, so Roblox can erase a player by itself: Creator Hub > Data Stores Manager > RTBF Deletion, template
 --      User_{UserId} (scope global) for BOTH stores. Do this before the game goes public.
 --
+-- HOW THEY GROW (2026-12-31, charts on the page "Người chơi"), in the same record, all of it counted from the play time of the account:
+--   a  = {l, r, t}: level, rebirths and play time when this part began to watch. Only who began at level 1 is counted from the start.
+--   rt = {{s, l}, ...}: play time and level of every rebirth.   hg[hour] = Gold received in that hour of play.
+--   l1[level] = {g, y, s}: Gold, Mythic and Secret gear received at that level in the first life; l2 = the same in all later lives.
+--   bo[boss] = {x deaths since the last victory, n victories, l level at the last of both, w = {l, x, s} the first victory: level, deaths
+--              before it, play time, r = deaths between later victories, o = 1: beaten before this script watched, so w is unknown}.
+--   Gear is reported by InventoryService.AddItem (events "Mythic gear" / "Secret gear"); bosses by BossFight.against and MobIndexSignals.
+--
 -- NEW CONTENT NEEDS NO CHANGE HERE:
 --   * a new map: tag it "MapZone" with MapId / MapName as always. Its name and door level (MapAccess) go into the key Catalog by themselves
 --     and the dashboard shows it after the next sync.
@@ -47,6 +55,8 @@ local KEEP_DAYS, KEEP_SESSIONS, KEEP_BUYS = 1460, 60, 500 -- older days are not 
 local EVENT_NAMES, EVENT_LABELS = 40, 60 -- different ones per player and day, so a mistake in another script cannot fill the store
 local BUDGET_RESERVE = 20 -- autosaves wait while the game itself needs the data stores
 local HALL = "Eldoria"
+local KEEP_REBIRTHS, KEEP_HOURS = 200, 2000 -- Gold after the last hour is added to that hour
+local RARE = {["Mythic gear"] = "y", ["Secret gear"] = "s"} -- events that also count towards the level (see l1)
 
 local function module(name)
 	if env.modules then return env.modules[name] end
@@ -57,6 +67,7 @@ local function module(name)
 	return result
 end
 local MapZones, DeathCause, MapAccess = module("MapZones"), module("DeathCause"), module("MapAccess")
+local DropTables, BossFight, IndexSignals, Profile = module("DropTables"), module("BossFight"), module("MobIndexSignals"), module("PlayerData")
 
 local store = DataStoreService:GetDataStore("Telemetry_v1")
 local seen = DataStoreService:GetOrderedDataStore("TelemetrySeen_v1")
@@ -76,7 +87,9 @@ local function add(to, from)
 	return to
 end
 
-local function newDelta() return {days = {}, buys = {}, levels = {}, maps = {}} end
+local function newDelta()
+	return {days = {}, buys = {}, levels = {}, maps = {}, rebirths = {}, bosses = {}, hours = {}, l1 = {}, l2 = {}}
+end
 
 local function keepLast(list, most)
 	while #list > most do table.remove(list, 1) end
@@ -104,6 +117,39 @@ local function merge(old, delta, state, at)
 	record.up, record.mp = record.up or {}, record.mp or {}
 	for level, seconds in delta.levels do if not record.up[level] then record.up[level] = math.floor(before + seconds) end end
 	for map, seconds in delta.maps do if not record.mp[map] then record.mp[map] = math.floor(before + seconds) end end
+	before = math.max(0, before)
+	if state.start and not record.a then record.a = {l = state.start.l, r = state.start.r, t = math.floor(before)} end
+	for _, row in delta.rebirths do
+		record.rt = record.rt or {}
+		table.insert(record.rt, {s = math.floor(before + row.at), l = row.l})
+		keepLast(record.rt, KEEP_REBIRTHS)
+	end
+	for minute, gold in delta.hours do
+		record.hg = record.hg or {}
+		local hour = tostring(math.min(KEEP_HOURS, math.floor((before + minute * 60) / 3600)))
+		record.hg[hour] = (record.hg[hour] or 0) + gold
+	end
+	for _, life in {"l1", "l2"} do
+		if next(delta[life]) then record[life] = add(record[life] or {}, delta[life]) end
+	end
+	for _, event in delta.bosses do -- in the order they happened
+		record.bo = record.bo or {}
+		local boss = record.bo[event.b]
+		if not boss then
+			boss = {x = 0, n = 0}
+			record.bo[event.b] = boss
+		end
+		if event.old and not boss.w then boss.o = 1 end
+		boss.l = event.l
+		if event.win then
+			if boss.w or boss.o then boss.r = (boss.r or 0) + boss.x
+			else boss.w = {l = event.l, x = boss.x, s = math.floor(before + event.at)} end
+			boss.n += 1
+			boss.x = 0
+		else
+			boss.x += 1
+		end
+	end
 	if delta.session then
 		record.s = record.s or {}
 		table.insert(record.s, delta.session)
@@ -127,6 +173,7 @@ end
 
 local states = {} -- [player] = state
 local closing = false
+local leaving = 0 -- players who are gone but not written yet: the server must not close before that
 
 local function value(player, folder, name)
 	local holder = player:FindFirstChild(folder)
@@ -148,6 +195,16 @@ local function bump(holder, key, amount) holder[key] = (holder[key] or 0) + amou
 local function branch(holder, key)
 	if not holder[key] then holder[key] = {} end
 	return holder[key]
+end
+
+-- what they receive at the level they stand on, first life and later lives apart
+local function climb(state)
+	local later = (state.player:GetAttribute("RebirthCount") or 0) > 0
+	return branch(if later then state.delta.l2 else state.delta.l1, tostring(state.level))
+end
+
+local function bossEvent(state, id, win)
+	table.insert(state.delta.bosses, {b = id, l = state.level, at = state.delta.seconds or 0, win = win, old = state.beaten[id]})
 end
 
 local function band(level)
@@ -232,6 +289,7 @@ end
 
 local function look(state, step)
 	local player = state.player
+	if player:GetAttribute("WaitingScreen") == true then return end -- waiting for a closed game is no play time
 	local character = player.Character
 	local root = character and character:FindFirstChild("HumanoidRootPart")
 	local at = clock()
@@ -289,6 +347,12 @@ local function levelled(state, level)
 end
 
 local function died(state, humanoid)
+	-- now, not after the wait below: a boss whose last attacker fell forgets the fight within a moment
+	local boss = state.ready and BossFight and BossFight.against and BossFight.against(state.player)
+	if boss and DropTables then
+		local id, _, isBoss = DropTables.classify(boss)
+		if isBoss then bossEvent(state, id) end
+	end
 	local day = today(state)
 	local map = state.map or "Unknown"
 	bump(day, "x", 1)
@@ -321,6 +385,10 @@ local function watchMoney(state, object, name, gain, loss)
 		if change > 0 then
 			flow.gain += change
 			bump(row, inKey, change)
+			if name == "Gold" then
+				bump(state.delta.hours, math.floor((state.delta.seconds or 0) / 60), change)
+				bump(climb(state), "g", change)
+			end
 		else
 			flow.loss -= change
 			bump(row, outKey, -change)
@@ -362,7 +430,17 @@ local function save(state, leaving)
 		for _, buy in later.buys do table.insert(delta.buys, buy) end
 		for level, seconds in later.levels do delta.levels[level] = delta.levels[level] or (delta.seconds or 0) + seconds end
 		for map, seconds in later.maps do delta.maps[map] = delta.maps[map] or (delta.seconds or 0) + seconds end
-		delta.seconds = (delta.seconds or 0) + (later.seconds or 0)
+		local shift = delta.seconds or 0
+		for _, list in {"rebirths", "bosses"} do
+			for _, row in later[list] do
+				row.at += shift
+				table.insert(delta[list], row)
+			end
+		end
+		for minute, gold in later.hours do bump(delta.hours, minute + math.floor(shift / 60), gold) end
+		add(delta.l1, later.l1)
+		add(delta.l2, later.l2)
+		delta.seconds = shift + (later.seconds or 0)
 		state.delta = delta
 	end
 	state.savedAt = clock()
@@ -373,6 +451,7 @@ local function leave(player)
 	local state = states[player]
 	if not state then return end
 	states[player] = nil
+	leaving += 1
 	for _, connection in state.connections do connection:Disconnect() end
 	local step = clock() - state.lookedAt
 	if step > 0 and step < TICK * 2 then look(state, step) end
@@ -388,13 +467,14 @@ local function leave(player)
 	state.delta.session = {t = state.joined, e = math.floor(state.seconds), a = math.floor(state.active), m = map, l0 = state.from, l1 = state.level,
 		d = state.deaths, x = if closing then "server" elseif afterDeath then "death" else nil}
 	save(state, true)
+	leaving -= 1
 end
 
 local function join(player)
 	if states[player] then return end
 	local at = clock()
 	local state = {player = player, joined = now(), lookedAt = at, movedAt = at, savedAt = at, loggedAt = at, seconds = 0, active = 0, deaths = 0,
-		level = 1, top = math.huge, step = 0, newcomer = false, ready = false, money = {}, mapTime = {}, maps = {}, now = {}, connections = {}, delta = newDelta()}
+		level = 1, top = math.huge, step = 0, newcomer = false, ready = false, beaten = {}, money = {}, mapTime = {}, maps = {}, now = {}, connections = {}, delta = newDelta()}
 	states[player] = state
 	bump(today(state), "n", 1)
 
@@ -411,7 +491,8 @@ local function join(player)
 	-- the save has to be in place first: the values it restores are no income
 	local waited = 0
 	while player:GetAttribute("PlayerDataReady") ~= true and waited < 90 do
-		waited += task.wait(.5)
+		local step = task.wait(.5)
+		if player:GetAttribute("WaitingScreen") ~= true then waited += step end -- closed game (WaitingGate): they may wait for hours
 		if states[player] ~= state then return end
 	end
 	if player:GetAttribute("PlayerDataReady") ~= true then return end
@@ -424,6 +505,16 @@ local function join(player)
 	state.from, state.top, state.levelAt = state.level, math.max(state.level, player:GetAttribute("RecordLevel") or 1), state.active
 	state.rebirths = player:GetAttribute("RebirthCount") or 0
 	state.newcomer = state.top <= 1 and state.rebirths == 0
+	state.start, state.lives = {l = state.top, r = state.rebirths}, state.rebirths
+	local index = Profile and Profile.mobIndex and Profile.mobIndex(player)
+	for id in DropTables and DropTables.bosses or {} do if index and index.beaten[id] then state.beaten[id] = true end end
+	table.insert(state.connections, player:GetAttributeChangedSignal("RebirthCount"):Connect(function()
+		local lives = player:GetAttribute("RebirthCount") or 0
+		if lives > state.lives then
+			table.insert(state.delta.rebirths, {at = state.delta.seconds or 0, l = player:GetAttribute("LastRebirthLevel") or state.level})
+		end
+		state.lives = lives
+	end))
 	if level then table.insert(state.connections, level:GetPropertyChangedSignal("Value"):Connect(function() levelled(state, level.Value) end)) end
 	if stats then
 		for _, object in stats:GetChildren() do
@@ -461,7 +552,9 @@ local function bought(userId, robux, id, name, receipt)
 	else -- left while the window was open
 		pcall(store.UpdateAsync, store, "User_" .. userId, function(old)
 			if type(old) ~= "table" then return nil end
-			return merge(old, {days = {}, buys = {buy}, levels = {}, maps = {}}, {joined = old.f or now(), now = {}}, old.l or now()), {userId}
+			local delta = newDelta()
+			delta.buys = {buy}
+			return merge(old, delta, {joined = old.f or now(), now = {}}, old.l or now()), {userId}
 		end)
 	end
 end
@@ -492,6 +585,7 @@ local function count(player, name, label, amount)
 	if not state or type(name) ~= "string" or name == "" then return end
 	name, label = name:sub(1, 40), tostring(label or "-"):sub(1, 40)
 	amount = if type(amount) == "number" and amount == amount and math.abs(amount) < 1e12 then amount else 1
+	if RARE[name] and state.ready then bump(climb(state), RARE[name], amount) end
 	local events = branch(today(state), "e")
 	if not events[name] then
 		local names = 0
@@ -516,6 +610,8 @@ local function catalog()
 		maps[zone.id] = {n = zone.name, l = gate and gate.level or 1}
 	end
 	if next(maps) == nil then return end
+	local bosses = {}
+	for id, boss in DropTables and DropTables.bosses or {} do bosses[id] = {n = boss.name, m = boss.map} end
 	local ok, message = pcall(store.UpdateAsync, store, "Catalog", function(old)
 		local known = type(old) == "table" and type(old.maps) == "table" and old.maps or {}
 		local changed = false
@@ -529,8 +625,13 @@ local function catalog()
 		for id, was in known do
 			if not maps[id] and not was.gone then was.gone = now() changed = true end -- a removed map keeps its name for the old numbers
 		end
+		local knownBosses = type(old) == "table" and type(old.bosses) == "table" and old.bosses or {}
+		for id, boss in bosses do
+			local was = knownBosses[id]
+			if not was or was.n ~= boss.n or was.m ~= boss.m then knownBosses[id] = boss changed = true end
+		end
 		if not changed then return nil end
-		return {v = 1, maps = known, at = now()}
+		return {v = 1, maps = known, bosses = knownBosses, at = now()}
 	end)
 	if not ok then warn("[Telemetry] catalog: " .. tostring(message)) end
 end
@@ -539,7 +640,7 @@ end
 
 if env.test then
 	return {merge = merge, add = add, newDelta = newDelta, join = join, leave = leave, look = look, save = save, bought = bought, states = states,
-		levelled = levelled, sendMoney = sendMoney, band = band, killerName = killerName, count = count, catalog = catalog}
+		levelled = levelled, sendMoney = sendMoney, band = band, killerName = killerName, count = count, catalog = catalog, died = died, bossEvent = bossEvent}
 end
 
 local counted = Instance.new("BindableEvent")
@@ -547,6 +648,12 @@ counted.Name = "TelemetryEvent"
 counted.Event:Connect(count)
 counted.Parent = ServerStorage
 task.delay(20, catalog) -- the maps are in place by then
+if IndexSignals and DropTables then
+	IndexSignals.killed.Event:Connect(function(player, id) -- a boss: only with a real share of the damage (BossFight.MIN_SHARE)
+		local state = states[player]
+		if state and state.ready and DropTables.bosses[id] then bossEvent(state, id, true) end
+	end)
+end
 
 Players.PlayerAdded:Connect(join)
 Players.PlayerRemoving:Connect(leave)
@@ -554,16 +661,9 @@ for _, player in Players:GetPlayers() do task.spawn(join, player) end
 
 game:BindToClose(function()
 	closing = true
-	local left = 0
-	for player in table.clone(states) do
-		left += 1
-		task.spawn(function()
-			pcall(leave, player)
-			left -= 1
-		end)
-	end
+	for player in table.clone(states) do task.spawn(pcall, leave, player) end
 	local until_ = os.clock() + 20
-	while left > 0 and os.clock() < until_ do task.wait() end
+	while leaving > 0 and os.clock() < until_ do task.wait() end
 end)
 
 while true do

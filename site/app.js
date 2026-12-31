@@ -13,7 +13,7 @@ const app = document.getElementById('app'), GROUPS = [['Người chơi', ['tong-
 const ICONS = { 'tong-quan': 'gauge', 'giu-chan': 'stay', 'hung-thu': 'clock', 'nguoi-choi': 'user', map: 'map', 'kinh-te': 'coins', 'su-kien': 'event', 'doanh-thu': 'money', 'nguon-nguoi-choi': 'source', 'ky-thuat': 'tech', nguon: 'data', 'thanh-vien': 'users' };
 const GAME_PAGES = { map: ['map', 'level', 'fresh', 'pay', 'alive'], 'su-kien': ['map', 'level', 'fresh', 'pay', 'alive'], 'nguoi-choi': ['map', 'level', 'fresh', 'pay', 'alive'], 'kinh-te': ['level', 'fresh', 'pay', 'alive'] };
 const PLAIN = new Set(['nguon', 'thanh-vien']);
-const ui = { person: null, event: null, currency: null, sort: ['seconds', -1], find: '', idle: false, least: { hours: '', robux: '' }, shown: 50 };
+const ui = { people: 'list', sums: { y: true, s: true, g: true, h: true }, person: null, event: null, currency: null, sort: ['seconds', -1], find: '', idle: false, least: { hours: '', robux: '' }, shown: 50 };
 let me = null, games = [], game = null, m = null, P = {}, page = 'tong-quan', content, bar, notes = [];
 const local = new Map(); // games opened from a file, only on this computer
 

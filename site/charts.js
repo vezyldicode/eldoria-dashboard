@@ -47,9 +47,10 @@ function curve(p) {
   let out = `M${p[0][0].toFixed(1)} ${p[0][1].toFixed(1)}`; for (let i = 0; i < n - 1; i++) { const h = (p[i + 1][0] - p[i][0]) / 3; out += `C${(p[i][0] + h).toFixed(1)} ${(p[i][1] + m[i] * h).toFixed(1)} ${(p[i + 1][0] - h).toFixed(1)} ${(p[i + 1][1] - m[i + 1] * h).toFixed(1)} ${p[i + 1][0].toFixed(1)} ${p[i + 1][1].toFixed(1)}`; }
   return out;
 }
-export const legend = (items, line) => items.length < 2 ? null : el('div', { class: 'legend' }, items.map((s) => el('span', {}, el('i', { class: line ? 'key-line' : 'key-box', style: { background: s.color } }), s.name)));
+const ink = (s) => (s.dash ? `repeating-linear-gradient(90deg, ${s.color} 0 4px, transparent 4px 7px)` : s.color); // the key of a dashed line is dashed too
+export const legend = (items, line) => items.length < 2 ? null : el('div', { class: 'legend' }, items.map((s) => el('span', {}, el('i', { class: line || s.dash ? 'key-line' : 'key-box', style: { background: ink(s) } }), s.name)));
 
-// series: [{name, color, values: [number|null]}], labels: [text], refs: [{value, name}]
+// series: [{name, color, dash, values: [number|null]}], labels: [text], refs: [{value, name}]
 export function lines({ series, labels, format, refs = [], height = 220, full = labels, tick = format }) {
   const draw = (W, H) => {
     const max = Math.max(0, ...series.flatMap((s) => s.values.filter((v) => v != null)), ...refs.map((r) => r.value)), ys = ticks(max), top = ys.at(-1);
@@ -63,7 +64,7 @@ export function lines({ series, labels, format, refs = [], height = 220, full = 
       for (const run of runs) {
         if (run.length === 1) { svg.append(el('circle', { cx: run[0][0], cy: run[0][1], r: 4, fill: s.color })); continue; }
         if (s === series[0] && !s.quiet) svg.append(el('path', { d: `${curve(run)}L${run.at(-1)[0]} ${Y(0)}L${run[0][0]} ${Y(0)}Z`, fill: s.color, opacity: .08 }));
-        svg.append(el('path', { d: curve(run), fill: 'none', stroke: s.color, 'stroke-width': s === series[0] ? 2 : 1.5, 'stroke-linejoin': 'round', 'stroke-linecap': 'round' }));
+        svg.append(el('path', { d: curve(run), fill: 'none', stroke: s.color, 'stroke-width': s === series[0] || s.dash ? 2 : 1.5, 'stroke-dasharray': s.dash && '6 5', 'stroke-linejoin': 'round', 'stroke-linecap': s.dash ? 'butt' : 'round' }));
       }
     }
     let lastY = -99;
@@ -74,7 +75,7 @@ export function lines({ series, labels, format, refs = [], height = 220, full = 
       const i = Math.max(0, Math.min(labels.length - 1, Math.round(((e.clientX - svg.getBoundingClientRect().left - L) / w) * (labels.length - 1))));
       hair.setAttribute('x1', X(i)); hair.setAttribute('x2', X(i)); hair.setAttribute('visibility', 'visible');
       series.forEach((s, n) => { const v = s.values[i]; dots[n].setAttribute('visibility', v == null ? 'hidden' : 'visible'); if (v != null) { dots[n].setAttribute('cx', X(i)); dots[n].setAttribute('cy', Y(v)); } });
-      showTip(e.clientX, e.clientY, full[i], [...series.map((s) => ({ color: s.color, name: s.name, value: s.values[i] == null ? 'chưa có' : format(s.values[i]) })), ...refs.map((r) => ({ name: r.name, value: format(r.value) }))]);
+      showTip(e.clientX, e.clientY, full[i], [...series.map((s) => ({ color: ink(s), name: s.name, value: s.values[i] == null ? 'chưa có' : format(s.values[i]) })), ...refs.map((r) => ({ name: r.name, value: format(r.value) }))]);
     });
     svg.addEventListener('pointerleave', () => { hideTip(); hair.setAttribute('visibility', 'hidden'); dots.forEach((d) => d.setAttribute('visibility', 'hidden')); });
     return svg;
@@ -104,6 +105,28 @@ export function columns({ series, labels, format, height = 220, full = labels, m
     return svg;
   };
   return el('div', {}, legend(series), live(height, draw));
+}
+// Bars side by side, one group per label, each with its own dashed line. series: [{name, color, values, goals}], tips[i]: more rows of the tooltip
+export function groups({ series, goal, labels, format, height = 240, tips = [] }) {
+  const line = { name: goal, color: 'var(--ink)', dash: true };
+  const draw = (W, H) => {
+    const ys = ticks(Math.max(0, ...series.flatMap((s) => [...s.values, ...s.goals]).filter((v) => v != null))), top = ys.at(-1), L = Math.max(...ys.map((v) => format(v).length)) * 7.3 + 14, R = 8, T = 20, B = 24, w = W - L - R, h = H - T - B, band = w / labels.length;
+    const bw = Math.min(40, (band - 24) / series.length - 8), Y = (v) => T + h - (v / top) * h, svg = el('svg', { width: W, height: H, role: 'img', 'aria-label': `${series.map((s) => s.name).join(', ')}: ${labels.join(', ')}` });
+    for (const v of ys) svg.append(el('line', { x1: L, x2: W - R, y1: Y(v), y2: Y(v), class: 'grid' }), el('text', { x: L - 8, y: Y(v) + 4, 'text-anchor': 'end' }, format(v)));
+    labels.forEach((t, i) => {
+      const mid = L + band * (i + .5), g = el('g', { class: 'bar' }), there = series.filter((s) => s.values[i] != null);
+      there.forEach((s, n) => {
+        const v = s.values[i], x = mid + (n - there.length / 2) * (bw + 8) + 4;
+        g.append(el('path', { d: column(x, Y(v), bw, Math.max(1, Y(0) - Y(v)), 4), fill: s.color }), el('text', { x: x + bw / 2, y: Y(Math.max(v, s.goals[i] ?? 0)) - 6, 'text-anchor': 'middle', class: 'strong' }, format(v)));
+        if (s.goals[i] != null) g.append(el('line', { x1: x - 4, x2: x + bw + 4, y1: Y(s.goals[i]), y2: Y(s.goals[i]), stroke: line.color, 'stroke-width': 2, 'stroke-dasharray': '6 5' }));
+      });
+      g.append(el('text', { x: mid, y: H - 6, 'text-anchor': 'middle' }, t.length * 7.3 > band ? `${t.slice(0, Math.max(3, Math.floor(band / 7.3) - 1))}…` : t), el('rect', { x: L + band * i, y: T, width: band, height: h + B, fill: 'transparent' }));
+      g.addEventListener('pointermove', (e) => showTip(e.clientX, e.clientY, t, [...series.flatMap((s) => [{ color: s.color, name: s.name, value: s.values[i] == null ? 'chưa có' : format(s.values[i]) }, ...(s.goals[i] == null ? [] : [{ color: ink(line), name: goal.toLowerCase(), value: format(s.goals[i]) }])]), ...(tips[i] ?? [])]));
+      g.addEventListener('pointerleave', hideTip); svg.append(g);
+    });
+    return svg;
+  };
+  return el('div', {}, legend([...series, line]), live(height, draw));
 }
 const column = (x, y, w, h, r) => { r = Math.min(r, h); return `M${x} ${y + h}V${y + r}Q${x} ${y} ${x + r} ${y}H${x + w - r}Q${x + w} ${y} ${x + w} ${y + r}V${y + h}Z`; };
 
