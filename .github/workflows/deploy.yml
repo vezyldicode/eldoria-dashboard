@@ -6,6 +6,11 @@ on:
   schedule:
     - cron: '23 * * * *' # every hour; Roblox itself finishes a day about one day later
   workflow_dispatch:
+    inputs:
+      quick: # the server of the dashboard asks for this when somebody reloads the page
+        description: Only the game's own numbers of this one game (id in games.json)
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -25,6 +30,7 @@ jobs:
         with:
           node-version: 24
       - run: node --test
+        if: ${{ !inputs.quick }}
       # The numbers go to the dashboard's own server and are read back from there first. Nothing is stored on GitHub.
       - name: Collect and store
         env:
@@ -32,6 +38,7 @@ jobs:
           DASH_URL: ${{ vars.DASH_URL }}
           SYNC_TOKEN: ${{ secrets.SYNC_TOKEN }}
           INCLUDE_PLAYERS: ${{ vars.INCLUDE_PLAYERS || secrets.INCLUDE_PLAYERS }} # either place works
+          QUICK: ${{ inputs.quick }}
         run: node sync/build.mjs
       # GitHub switches scheduled workflows of public repositories off after 60 days without a commit.
       - name: Keep the schedule on

@@ -52,6 +52,13 @@ Người bị Roblox xóa biến mất khỏi dashboard ở lần đồng bộ k
 
 Mặc định tắt. Đặt biến `INCLUDE_PLAYERS` = `true` trong GitHub để bật. Đọc trước [nhắc nhở của Roblox về dữ liệu người chơi](https://devforum.roblox.com/t/a-reminder-about-user-privacy-and-third-party-integrations/4665118): công cụ nội bộ để vận hành game thì được phép, để lộ dữ liệu của một người cho người khác thì không.
 
+### 7. Lấy số mới khi tải lại trang (F5)
+
+Tải lại trang thì máy chủ gọi một lượt đồng bộ **nhanh**: chỉ số do game ghi (người chơi, map, sự kiện), thường khoảng một phút, rồi trang tự đổi sang số mới. Số của Roblox vẫn theo lượt đầy đủ mỗi giờ. Mỗi game cách nhau ít nhất 3 phút, tối đa 50 lượt mỗi ngày, và không chạy khi một lượt khác đang chạy.
+
+1. Trên GitHub, tạo một [fine-grained token](https://github.com/settings/personal-access-tokens/new): *Only select repositories* → kho này, *Permissions* → **Actions: Read and write**, ngoài ra không chọn gì.
+2. Trong thư mục này chạy `npx wrangler secret put GH_TOKEN` và dán mã vào. Mã hết hạn thì F5 chỉ tải lại số đang có.
+
 ## Thành viên và quyền
 
 Người mới bấm *Xin quyền vào*, chọn tên và mật khẩu, rồi chờ. Quản trị duyệt trong trang **Thành viên**: chọn một vai trò có sẵn, bật tắt từng phần, chọn game. Thay đổi có tác dụng ngay.

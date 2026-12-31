@@ -1,6 +1,7 @@
 // The server of the dashboard (Cloudflare Worker). It knows the accounts and hands out exactly those parts of the data a person may see.
 //   env.DB (D1): accounts, sessions, log     env.DATA (KV): the numbers, one gzipped entry per game and part     env.ASSETS: the page
-//   secrets: PEPPER (makes stored password hashes useless without it), SYNC_TOKEN (the GitHub sync), SETUP_CODE (first admin, lost admin device)
+//   secrets: PEPPER (makes stored password hashes useless without it), SYNC_TOKEN (the GitHub sync), SETUP_CODE (first admin, lost admin device),
+//            GH_TOKEN (optional: may start the sync workflow of env.REPO, so that a reload brings new numbers)
 //
 // The password never arrives here: the browser stretches it (PBKDF2, 600 000 rounds) and sends the result. A login needs that AND a signature
 // of the device key, which the browser made at registration and cannot give away (non-extractable). A web page cannot read real hardware
@@ -51,6 +52,7 @@ async function api(req, env, url, ctx) {
   if (!me) throw new Stop(401, 'login');
   if (head === 'logout' && post) { await run(env, 'DELETE FROM sessions WHERE hash = ?', me.session); return json({ ok: true }, 200, cookie('', 0)); }
   if (head === 'password' && post) return password(env, me, body);
+  if (head === 'refresh' && post) return refresh(env, me, body?.game);
   if (head === 'data' && !post) return data(env, me, path[1], path[2]);
   if (!me.admin) throw new Stop(403, 'admin');
   if (head === 'users' && !post) return json({ users: (await all(env, 'SELECT id, name, admin, status, preset, rights, games, note, machine, device IS NOT NULL AS bound, device_at, created, seen FROM users ORDER BY admin DESC, status = \'pending\' DESC, name')).map((u) => ({ ...u, rights: JSON.parse(u.rights), games: JSON.parse(u.games), machine: JSON.parse(u.machine) })), log: await all(env, 'SELECT at, who, what FROM log ORDER BY id DESC LIMIT 60') });
@@ -184,6 +186,29 @@ async function take(req, env, me, id, part) {
   if (!GAME_ID.test(id) || !PARTS.includes(part)) throw new Stop(400, 'game');
   if ((await one(env, 'SELECT source FROM games WHERE id = ?', id))?.source === 'sync') throw new Stop(409, 'sync-game');
   return store(req, env, id, part);
+}
+
+// ---------------------------------------------------------------- a reload asks for new numbers
+// At most one quick sync per game in QUIET, QUICKS a day for all games together (the free store takes 1000 writes a day, the hourly sync
+// needs up to 720 of them), and none while another sync runs: GitHub keeps only one waiting run and would drop the full one.
+const QUIET = 3 * 60e3, QUICKS = 50;
+async function refresh(env, me, id) {
+  if (!GAME_ID.test(id) || !mayOpen(me, id)) throw new Stop(403, 'game');
+  const g = await one(env, "SELECT at FROM games WHERE id = ? AND source = 'sync'", id), now = Date.now(); if (!g || !env.GH_TOKEN || !env.REPO) return json({ state: 'off' });
+  if (now - g.at < QUIET) return json({ state: 'fresh' });
+  const claim = await run(env, 'INSERT INTO tries (key, n, until) VALUES (?1, 1, ?2) ON CONFLICT(key) DO UPDATE SET until = ?2 WHERE until < ?3', `quick:${id}`, now + QUIET, now);
+  if (!(claim.meta?.changes ?? claim.changes)) return json({ state: 'running' });
+  const free = () => run(env, 'DELETE FROM tries WHERE key = ?', `quick:${id}`); // nothing was started: the next reload may try again
+  const day = `quick-day:${new Date(now).toISOString().slice(0, 10)}`; if (((await one(env, 'SELECT n FROM tries WHERE key = ?', day))?.n ?? 0) >= QUICKS) { await free(); return json({ state: 'limit' }); }
+  const github = (path, more) => fetch(`https://api.github.com/repos/${env.REPO}/actions/${path}`, { ...more, headers: { authorization: `Bearer ${env.GH_TOKEN}`, accept: 'application/vnd.github+json', 'user-agent': 'studio-dashboard', 'x-github-api-version': '2022-11-28' } });
+  try {
+    const runs = await github('workflows/deploy.yml/runs?per_page=10'); if (!runs.ok) throw new Error(`runs ${runs.status}`);
+    if ((await runs.json()).workflow_runs.some((r) => r.status !== 'completed')) return json({ state: 'running' });
+    const start = await github('workflows/deploy.yml/dispatches', { method: 'POST', body: JSON.stringify({ ref: 'main', inputs: { quick: id } }) }); if (!start.ok) throw new Error(`start ${start.status}`);
+  } catch (e) { console.error(`quick sync: ${e.message}`); await free(); return json({ state: 'failed' }); }
+  await run(env, 'INSERT INTO tries (key, n, until) VALUES (?1, 1, ?2) ON CONFLICT(key) DO UPDATE SET n = n + 1', day, now + 48 * HOUR);
+  await run(env, "DELETE FROM tries WHERE key LIKE 'quick-day:%' AND until < ?", now);
+  return json({ state: 'started' });
 }
 
 // ---------------------------------------------------------------- the numbers

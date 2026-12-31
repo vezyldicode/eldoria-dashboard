@@ -50,8 +50,27 @@ async function keep() {
 function removal(g) { let armed = false; const b = item(`Xóa ${g.name}`, () => { if (armed) { closePop(); return drop(g); } armed = true; b.querySelector('.grow').textContent = `Bấm lần nữa để xóa ${g.name}`; }, { i: 'trash', danger: true }); return b; }
 async function drop(g) { if (g.source === 'file') local.delete(g.id); else await api.removeGame(g.id); games = games.filter((y) => y.id !== g.id); await choose(games[0] ?? null); }
 
-function fresh(g) { return g.source !== 'sync' ? 'still' : Date.now() - g.at < 3 * 36e5 ? 'live' : 'late'; }
-const freshText = (g) => (g.source === 'file' ? 'Từ file, chỉ trên máy này' : g.source === 'excel' ? `Từ Excel, lưu ${ago(g.at)}` : `Đồng bộ ${ago(g.at)}`);
+// ---------------------------------------------------------------- a reload brings new numbers
+// The server starts a short sync (only what the game itself writes). Meanwhile the old numbers stay; the new ones slip in with the same
+// period and filters. A full sync that already runs is waited for as well.
+let busy = null; // the game that is being synchronised
+const showSync = () => { const s = document.querySelector('.side .game small'); if (s && game) s.replaceChildren(lamp(fresh(game), freshText(game)), freshText(game)); };
+async function renew(g) {
+  if (g?.source !== 'sync') return; const pause = (s) => new Promise((r) => setTimeout(r, s * 1000)), before = g.at;
+  let state; try { ({ state } = await api.refresh(g.id)); } catch { return; } if (state !== 'started' && state !== 'running') return;
+  busy = g.id; showSync();
+  try {
+    for (let n = 0; n < 72 && game?.id === g.id; n++) { // twelve minutes at most
+      await pause(10); let now; try { now = (await api.me()).games?.find((y) => y.id === g.id); } catch { continue; } if (!now || now.at <= before) continue;
+      // the store may answer with the old file for up to a minute
+      for (let k = 0; k < 8 && game?.id === g.id; k++) { const got = await api.loadGame(g.id, me.rights).catch(() => null); if (got?.data.generatedAt >= now.at) { while (document.querySelector('.pop, dialog[open]')) await pause(1); if (game?.id !== g.id) return; game.at = now.at; const old = m; busy = null; m = new Model(got.data); m.parts = new Set(got.parts); if (old) m.like(old); P = pagesOf(x); if (page === 'thanh-vien') showSync(); else redraw(); return; } await pause(12); }
+      return;
+    }
+  } finally { busy = null; showSync(); }
+}
+
+function fresh(g) { return busy === g.id ? 'late' : g.source !== 'sync' ? 'still' : Date.now() - g.at < 3 * 36e5 ? 'live' : 'late'; }
+const freshText = (g) => (busy === g.id ? 'Đang lấy số mới' : g.source === 'file' ? 'Từ file, chỉ trên máy này' : g.source === 'excel' ? `Từ Excel, lưu ${ago(g.at)}` : `Đồng bộ ${ago(g.at)}`);
 function switcher() {
   const b = el('button', { type: 'button', class: 'game' }, el('span', { class: 'grow' }, el('b', {}, game?.name ?? 'Chọn game'), game && el('small', {}, lamp(fresh(game), freshText(game)), freshText(game))), icon('chevron'));
   return pop(b, () => el('div', { class: 'list' }, games.map((g) => item(g.name, () => choose(g), { on: g.id === game?.id, note: freshText(g) })), el('hr'), item('Mở file Excel', openFile, { i: 'upload', note: 'Bất kỳ game nào, đúng cấu trúc' }), item('Tải file mẫu', getTemplate, { i: 'download' }), me.admin && game && game.source !== 'sync' && removal(game)));
@@ -122,6 +141,6 @@ async function start() {
   if (r.state !== 'in') return app.replaceChildren(door(r.state, start));
   me = r; games = r.games; const k = location.hash.slice(1); if (k in PAGES || k === 'thanh-vien') page = k;
   let last = null; try { last = localStorage.game; } catch { /* private window */ }
-  await choose(games.find((g) => g.id === last) ?? games[0] ?? null);
+  await choose(games.find((g) => g.id === last) ?? games[0] ?? null); renew(game);
 }
 start();

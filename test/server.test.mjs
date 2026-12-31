@@ -85,3 +85,19 @@ test('changing the password needs the old one and ends other sessions', async ()
   const s = await ready(), other = (await s.login('boss', A, s.boss)).cookie; assert.equal((await s.post('/api/password', { old: B, proof: B }, s.admin)).status, 401);
   assert.equal((await s.post('/api/password', { old: A, proof: B }, s.admin)).status, 200); assert.equal((await s.call('/api/me', { cookie: other })).body.state, 'guest'); assert.equal((await s.login('boss', B, s.boss)).status, 200);
 });
+test('a reload starts one short sync, not two, not beside another one, and only for whoever may open the game', async () => {
+  const s = await ready(), real = globalThis.fetch, sent = []; let runs = [], answer = 204;
+  globalThis.fetch = async (url, o = {}) => { sent.push([o.method ?? 'GET', url, o.body && JSON.parse(o.body), o.headers.authorization]); return /dispatches/.test(url) ? new Response(null, { status: answer }) : Response.json({ workflow_runs: runs }); };
+  try {
+    const ask = async (game = 'eldoria', cookie = s.admin) => { const r = await s.post('/api/refresh', { game }, cookie); return r.body.state ?? r.status; }, later = () => s.env.DB.prepare("DELETE FROM tries WHERE key = 'quick:eldoria'").bind().run();
+    assert.equal(await ask(), 'off'); Object.assign(s.env, { GH_TOKEN: 'local-token', REPO: 'a/b' }); assert.equal(sent.length, 0);
+    assert.equal(await ask('eldoria', ''), 401); assert.equal(await ask('unknown'), 'off');
+    assert.equal(await ask(), 'started'); assert.deepEqual(sent.at(-1).slice(0, 3), ['POST', 'https://api.github.com/repos/a/b/actions/workflows/deploy.yml/dispatches', { ref: 'main', inputs: { quick: 'eldoria' } }]);
+    const n = sent.length; assert.equal(await ask(), 'running'); assert.equal(sent.length, n); // at once again: nobody is asked
+    await later(); runs = [{ status: 'in_progress' }]; assert.equal(await ask(), 'running'); assert.equal(sent.at(-1)[0], 'GET');
+    await later(); runs = [{ status: 'completed' }]; answer = 403; assert.equal(await ask(), 'failed'); answer = 204; assert.equal(await ask(), 'started');
+    await later(); await s.env.DB.prepare("UPDATE tries SET n = 50 WHERE key LIKE 'quick-day:%'").bind().run(); assert.equal(await ask(), 'limit');
+    await s.post('/api/sync/eldoria/done', { name: 'Eldoria', at: Date.now() }, null, { authorization: 'Bearer local-sync' }); assert.equal(await ask(), 'fresh');
+    const m = await machine(); await s.post('/api/register', { name: 'linh', proof: B, ...m }); await s.post('/api/user', { id: 2, action: 'approve', preset: 'xem', games: [] }, s.admin); const { cookie } = await s.login('linh', B, m); assert.equal(await ask('eldoria', cookie), 403);
+  } finally { globalThis.fetch = real; }
+});

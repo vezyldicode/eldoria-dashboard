@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { collect, problems, syncGame, lay, layRows } from '../sync/build.mjs';
+import { collect, problems, syncGame, quickGame, lay, layRows } from '../sync/build.mjs';
 import { demo } from '../sync/demo.mjs';
 import { aggregate, playerIn, dayTotals } from '../site/telemetry.js';
 import { cut, join } from '../site/parts.js';
@@ -136,3 +136,14 @@ test('a private game without a public birthday is not asked about years before i
   const s = setup(); let earliest = Infinity, n = 0; const api = { ...s.api, query: async (m, g, a, b, o) => { earliest = Math.min(earliest, a); n++; return s.api.query(m, g, a, b, o); } }, since = new Date(s.now - 5 * DAY).toISOString().slice(0, 10);
   await collect({ ...s, api, pub: async () => null, game: { ...s.game, since } }); assert.equal(earliest, Date.parse(since)); assert.ok(n < 170, String(n));
 });
+test('a quick sync brings new players and leaves the numbers of Roblox alone', async () => {
+  const s = setup(), place = shelf(), wrote = []; const watched = { ...place, write: async (g, p, v) => { wrote.push(p); return place.write(g, p, v); } };
+  assert.equal(await quickGame({ ...s, place: watched }), null); assert.equal(wrote.length, 0); // nothing there yet: the full sync comes first
+  await syncGame({ ...s, place }); const first = structuredClone(place.box), all = await s.store.seen(), moved = all[1]; let reads = 0;
+  const store = { ...s.store, seen: async () => all.map((p) => (p === moved ? { ...p, seen: p.seen + 60 } : p)), record: async (id) => { reads++; return { ...(await s.store.record(id)), lv: 77, l: moved.seen + 60 }; } };
+  await quickGame({ ...s, now: s.now + 6e4, store, place: watched }); const back = join([...place.box.values()].filter((p) => !Array.isArray(p))), before = join([...first.values()].filter((p) => !Array.isArray(p)));
+  assert.equal(reads, 1); assert.ok(back.records.some((r) => r.lv === 77)); assert.equal(back.generatedAt, s.now + 6e4); assert.equal(back.records.length, before.records.length); assert.equal(back.named, true);
+  for (const k of ['series', 'split', 'economy', 'cohorts', 'funnels', 'windows', 'cube', 'products', 'days', 'lastDay']) assert.deepEqual(back[k], before[k], k);
+  assert.equal(back.status.length, before.status.length); assert.ok(!wrote.some((p) => ['stay', 'money', 'source', 'tech', 'economy'].includes(p)), wrote.join()); assert.ok(!('named' in place.box.get('core')));
+});
+test('newer numbers keep the chosen period and filters', () => { const a = small(), b = small(); a.custom(t0, t0); a.seg.Country.add('VN'); b.like(a); assert.deepEqual([b.from, b.to, b.range, b.count('DailyActiveUsers')], [t0, t0, 'custom', 30]); });

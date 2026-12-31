@@ -24,6 +24,8 @@ export class Model {
     this.last = data.lastDay ?? Math.floor(data.generatedAt / DAY) * DAY; this.preset('30');
   }
   changed() { this.memo.clear(); }
+  // the same view on newer numbers
+  like(old) { for (const k of ['seg', 'game', 'week', 'team', 'tz', 'scope']) this[k] = old[k]; if (old.range === 'custom') this.custom(old.from, old.to); else this.preset(old.range); }
   // Roblox is one day behind, the records of the game are not: those pages end today.
   preset(p) {
     const game = this.scope === 'game', last = game ? Math.floor(this.data.generatedAt / DAY) * DAY : this.last, own = [...(this.data.records ?? []).map((r) => Math.floor((r.f * 1000) / DAY)), ...Object.keys(this.data.days ?? {}).map(Number)], first = game && own.length ? Math.min(...own) * DAY : (this.data.series.DailyActiveUsers ?? [])[0]?.[0] ?? last;

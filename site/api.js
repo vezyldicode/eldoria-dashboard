@@ -29,6 +29,7 @@ export function machine() {
   return { os, browser: b ? `${{ Edg: 'Edge', OPR: 'Opera', Version: 'Safari' }[b[1]] ?? b[1]} ${b[2]}` : 'Khác', screen: `${screen.width}×${screen.height}`, cores: String(navigator.hardwareConcurrency ?? ''), gpu: gpu.replace(/^ANGLE \((.*)\)$/, '$1').split(',').slice(1, 2).join(',').replace(/\(0x.*|Direct3D.*/i, '').trim(), zone: Intl.DateTimeFormat().resolvedOptions().timeZone };
 }
 export const me = () => call('me');
+export const refresh = (game) => post('refresh', { game });
 export const logout = () => post('logout', {});
 export async function register(name, password, note) { const d = await device(); return post('register', { name, proof: await stretch(name, password), note, device: d.device, machine: machine() }); }
 export async function setup(name, password, code) { const d = await device(); return post('setup', { name, proof: await stretch(name, password), code, device: d.device, machine: machine() }); }

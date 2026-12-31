@@ -22,20 +22,21 @@ export function layRows(old, fresh, from = 0) {
 }
 const pack = (series, dim, most = 20) => series.map((s) => ({ key: String(s.by[dim] ?? '?'), label: String(s.label[dim] ?? s.by[dim] ?? '?'), points: s.points.filter((p) => p[1]) })).filter((s) => s.points.length).sort((a, b) => total(b) - total(a)).slice(0, most);
 
+// Every number stands alone: one that fails is reported on the page "Nguồn dữ liệu" and the rest still arrives.
+const asker = (status) => async (name, what, empty) => {
+  try {
+    const result = await what();
+    const last = Array.isArray(result) ? Math.max(0, ...result.flatMap((s) => s.points?.map((p) => p[0]) ?? [])) || null : null;
+    status.push({ name, ok: true, points: Array.isArray(result) ? result.reduce((n, s) => n + (s.points?.length ?? 1), 0) : null, last });
+    return result;
+  } catch (e) {
+    status.push({ name, ok: false, error: `${e.status ? `HTTP ${e.status} ` : ''}${e.message}` });
+    return empty;
+  }
+};
+
 export async function collect({ game, key, includePlayers = false, old = null, ids = null, now = Date.now(), api = analytics(key, game.universe), store = stores(key, game.universe), pub = publicInfo, nameOf = names, log = console.log }) {
-  const status = [];
-  // Every number stands alone: one that fails is reported on the page "Nguồn dữ liệu" and the rest still arrives.
-  const ask = async (name, what, empty) => {
-    try {
-      const result = await what();
-      const last = Array.isArray(result) ? Math.max(0, ...result.flatMap((s) => s.points?.map((p) => p[0]) ?? [])) || null : null;
-      status.push({ name, ok: true, points: Array.isArray(result) ? result.reduce((n, s) => n + (s.points?.length ?? 1), 0) : null, last });
-      return result;
-    } catch (e) {
-      status.push({ name, ok: false, error: `${e.status ? `HTTP ${e.status} ` : ''}${e.message}` });
-      return empty;
-    }
-  };
+  const status = [], ask = asker(status);
   const info = (await pub(game.universe)) || old?.public || null;
   const end = utcDay(now) + DAY, born = Math.max(end - cfg.ROBLOX_DAYS * DAY, utcDay(Date.parse(game.since ?? info?.created ?? 0))); // a private game does not tell its birthday, so games.json may
   const known = (m) => old?.series?.[m]?.length;
@@ -220,16 +221,33 @@ export async function syncGame({ game, key, place, includePlayers, ...rest }) {
   await place.done(game.id, { name: game.name, at: data.generatedAt });
   return data;
 }
+// Somebody has reloaded the page: only what the game itself writes, in seconds. Roblox's own numbers change once a day and would take minutes
+// (30 questions a minute), so they stay as they are. Only parts that changed are written: the free store takes 1000 writes a day.
+export async function quickGame({ game, key, place, includePlayers = false, now = Date.now(), store = stores(key, game.universe), nameOf = names, log = console.log }) {
+  const parts = await Promise.all(PARTS.map((p) => place.read(game.id, p))), ids = await place.read(game.id, 'ids');
+  if (!parts.some(Boolean)) { log(`${game.name}: nothing stored yet, the full sync comes first`); return null; }
+  const old = join(parts), { named, priced, ...kept } = old, fresh = [];
+  const data = { ...kept, generatedAt: now, includePlayers, status: fresh };
+  await players(data, { game, store, old, ids, nameOf, ask: asker(fresh) });
+  const again = new Set(fresh.map((s) => s.name)); data.status = [...fresh, ...(old.status ?? []).filter((s) => !again.has(s.name))].sort((a, b) => a.ok - b.ok);
+  const { ids: list, ...open } = data, out = cut(open), same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+  for (const [i, p] of PARTS.entries()) if (!same(out[p] ?? { part: p }, parts[i])) await place.write(game.id, p, out[p] ?? { part: p });
+  if (!same(list ?? [], ids)) await place.write(game.id, 'ids', list ?? []);
+  await place.done(game.id, { name: game.name, at: now });
+  log(`${game.name}: quick, ${data.playerSync?.loaded ?? 0} players`); return data;
+}
 
 if (import.meta.filename === process.argv[1]) {
   const games = JSON.parse(readFileSync(new URL('../games.json', import.meta.url))), { DASH_URL, SYNC_TOKEN, INCLUDE_PLAYERS } = process.env;
   const key = process.env.ROBLOX_API_KEY?.trim();
   if (!DASH_URL || !SYNC_TOKEN) { console.log('::warning::DASH_URL or SYNC_TOKEN is not set yet: run "npm run setup" once.'); process.exit(0); }
+  const includePlayers = /^\s*true\s*$/i.test(INCLUDE_PLAYERS ?? ''), quick = process.env.QUICK?.trim();
+  if (quick) { const game = games.find((g) => g.id === quick && g.telemetry); if (game && key) await quickGame({ game, key, place: server(DASH_URL, SYNC_TOKEN), includePlayers }); else console.log('::notice::quick: no such game'); process.exit(0); }
   const wrong = await problems({ key, games });
   for (const w of wrong) console.log(`::error::${w}`);
   let failed = wrong.length > 0;
   if (!wrong.some((w) => !w.includes(':'))) for (const game of games.filter((g) => !wrong.includes(`key-not-allowed:${g.id}`))) {
-    try { const d = await syncGame({ game, key, place: server(DASH_URL, SYNC_TOKEN), includePlayers: /^\s*true\s*$/i.test(INCLUDE_PLAYERS ?? '') }); for (const s of d.status.filter((x) => !x.ok)) console.log(`::notice::${game.id}: ${s.name}: ${s.error}`); } catch (e) { if (e.quiet) { console.log(`::notice::${game.id} is left out: ${e.message}`); continue; } failed = true; console.log(`::error::${game.id}: ${e.message}`); }
+    try { const d = await syncGame({ game, key, place: server(DASH_URL, SYNC_TOKEN), includePlayers }); for (const s of d.status.filter((x) => !x.ok)) console.log(`::notice::${game.id}: ${s.name}: ${s.error}`); } catch (e) { if (e.quiet) { console.log(`::notice::${game.id} is left out: ${e.message}`); continue; } failed = true; console.log(`::error::${game.id}: ${e.message}`); }
   }
   process.exit(failed ? 1 : 0);
 }
