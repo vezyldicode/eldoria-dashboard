@@ -16,7 +16,6 @@
     "name": "Eldoria Dev Server",
     "universe": 10776624061,
     "telemetry": true,
-    "gameOnly": true,
     "maps": {}
   },
   {

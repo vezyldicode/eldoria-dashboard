@@ -422,7 +422,9 @@ local function save(state, leaving)
 	end
 	if saved then
 		-- same stamp as record.l: the dashboard reads a record again only when this number has changed
-		pcall(seen.SetAsync, seen, "User_" .. userId, at, {userId})
+		-- No userIds here: an OrderedDataStore refuses them, and then the dashboard never learns that this player exists.
+		local listed, problem = pcall(seen.SetAsync, seen, "User_" .. userId, at)
+		if not listed then warn("[Telemetry] last seen: " .. tostring(problem)) end
 	else
 		-- keep what could not be written and try again with the next save
 		local later = state.delta
