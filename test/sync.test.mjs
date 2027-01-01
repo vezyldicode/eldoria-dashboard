@@ -86,6 +86,20 @@ test('pages with records of the game reach today, Roblox pages end with its last
   assert.equal(m.to, (D + 1) * DAY); m.show('game'); assert.equal(m.to, (D + 2) * DAY); assert.equal(m.length, 30); m.preset('all'); assert.equal(m.from, D * DAY); m.show('roblox'); assert.equal(m.to, (D + 1) * DAY);
 });
 
+test('days Roblox has not finished come from the game itself, and never enter a comparison', () => {
+  const day = (players, sessions, t) => ({ players, sessions, t, a: t, x: 0 }), make = (days) => new Model({ generatedAt: t0 + 3 * DAY + 9, lastDay: t0 + DAY, start: t0 - 10 * DAY, windows: {}, bench: {}, hourly: {}, days,
+    series: { DailyActiveUsers: [[t0 - DAY, 5], [t0, 10], [t0 + DAY, 20]], Visits: [[t0, 10], [t0 + DAY, 20]], TotalPlayTimeHours: [[t0, 5], [t0 + DAY, 10]], DailyRevenue: [[t0 + DAY, 60]], PayingUsers: [[t0 + DAY, 3]] },
+    split: { DailyActiveUsers: { IsNewUser: [{ key: 'true', points: [[t0, 4]] }], Country: [{ key: 'VN', label: 'VN', points: [[t0, 7]] }] } }, records: [{ f: t0 / 1000 + 2 * 86400, d: {} }, { f: t0 / 1000 + 2 * 86400, d: {}, ad: 1 }] });
+  const k = t0 / DAY, m = make({ [k]: day(99, 99, 99), [k + 2]: day(3, 4, 7200), [k + 3]: day(16, 60, 36000) });
+  assert.equal(m.to, t0 + DAY); m.show('roblox', true); assert.equal(m.to, t0 + 3 * DAY); assert.deepEqual(m.tail, [t0 + 2 * DAY, t0 + 3 * DAY]);
+  m.custom(t0, t0 + 3 * DAY); assert.deepEqual(m.line('DailyActiveUsers'), [10, 20, 3, 16]); assert.equal(m.number('hours'), 27); assert.equal(m.number('visits'), 94); assert.equal(m.number('new'), 5);
+  assert.equal(m.number('cvr'), .1); assert.equal(m.number('arpdau'), 2); // money of finished days over players of the same days
+  m.custom(t0 + DAY, t0 + 2 * DAY); assert.deepEqual(m.compare('dau'), [20, 5]); m.preset('1'); assert.equal(m.number('dau'), 16); assert.deepEqual(m.compare('dau'), [null, null]);
+  m.custom(t0, t0 + 3 * DAY); pick(m, { Country: ['VN'] }); assert.deepEqual(m.line('DailyActiveUsers'), [7, null, null, null]); m.clear();
+  m.preset('7'); m.show('roblox'); assert.equal(m.to, t0 + DAY); assert.equal(m.points('DailyActiveUsers').has(t0 + 2 * DAY), false);
+  const none = make({}); none.show('roblox', true); assert.equal(none.to, t0 + DAY); assert.equal(none.tail.length, 0);
+});
+
 test('names, ids and purchases are only in their own parts', async () => {
   const { ids, ...data } = await collect(setup()), parts = cut(data), text = (p) => JSON.stringify(parts[p]);
   for (const p of ['core', 'stay', 'money', 'economy', 'source', 'tech', 'play']) assert.doesNotMatch(text(p), /Mau_\d|9000000\d\d/, p);

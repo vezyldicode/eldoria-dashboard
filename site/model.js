@@ -15,23 +15,27 @@ const WORDS = { true: 'Người mới', false: 'Người cũ', NewUser: 'Ngườ
 const regions = new Intl.DisplayNames('vi', { type: 'region' });
 export const word = (text, dim) => { if (dim === 'Country' && /^[A-Z]{2}$/.test(text)) return regions.of(text); return WORDS[text] ?? text; };
 const newKey = (k) => /^(true|new)/i.test(k);
+// What the game counts itself as well. Roblox needs a day or two to finish a day; until then these fill in on the Roblox pages.
+const OWN = { DailyActiveUsers: (d) => d.players, Visits: (d) => d.sessions, TotalPlayTimeHours: (d) => d.t / 3600 };
 const isRate = (metric) => /^Forward|Rate|Fps/.test(metric);
 
 export class Model {
   constructor(data) {
-    this.data = data; this.parts = new Set(); this.team = false; this.tz = 'local'; this.memo = new Map(); this.scope = 'roblox';
+    this.data = data; this.parts = new Set(); this.team = false; this.tz = 'local'; this.memo = new Map(); this.scope = 'roblox'; this.live = false;
     this.seg = Object.fromEntries(Object.keys(DIMS).map((k) => [k, new Set()])); this.game = Object.fromEntries(Object.keys(GAME).map((k) => [k, new Set()])); this.week = new Set();
-    this.last = data.lastDay ?? Math.floor(data.generatedAt / DAY) * DAY; this.preset('30');
+    this.last = data.lastDay ?? Math.floor(data.generatedAt / DAY) * DAY;
+    this.own = Object.entries(data.days ?? {}).map(([d, v]) => [d * DAY, v]).filter(([d, v]) => d > this.last && v.players).sort((a, b) => a[0] - b[0]); this.preset('30');
   }
   changed() { this.memo.clear(); }
   // the same view on newer numbers
-  like(old) { for (const k of ['seg', 'game', 'week', 'team', 'tz', 'scope']) this[k] = old[k]; if (old.range === 'custom') this.custom(old.from, old.to); else this.preset(old.range); }
-  // Roblox is one day behind, the records of the game are not: those pages end today.
+  like(old) { for (const k of ['seg', 'game', 'week', 'team', 'tz', 'scope', 'live']) this[k] = old[k]; if (old.range === 'custom') this.custom(old.from, old.to); else this.preset(old.range); }
+  // Roblox is a day or two behind, the records of the game are not: its pages end today, the live ones (about players and play time)
+  // with the newest day the game has counted, the others with the last day Roblox has finished.
   preset(p) {
-    const game = this.scope === 'game', last = game ? Math.floor(this.data.generatedAt / DAY) * DAY : this.last, own = [...(this.data.records ?? []).map((r) => Math.floor((r.f * 1000) / DAY)), ...Object.keys(this.data.days ?? {}).map(Number)], first = game && own.length ? Math.min(...own) * DAY : (this.data.series.DailyActiveUsers ?? [])[0]?.[0] ?? last;
+    const game = this.scope === 'game', last = game ? Math.floor(this.data.generatedAt / DAY) * DAY : (this.live && this.own.at(-1)?.[0]) || this.last, own = [...(this.data.records ?? []).map((r) => Math.floor((r.f * 1000) / DAY)), ...Object.keys(this.data.days ?? {}).map(Number)], first = game && own.length ? Math.min(...own) * DAY : (this.data.series.DailyActiveUsers ?? [])[0]?.[0] ?? last;
     this.range = p; this.to = last; this.from = p === 'all' ? Math.min(last, first) : last - (Number(p) - 1) * DAY; this.changed();
   }
-  show(scope) { if (this.scope === scope) return; this.scope = scope; if (this.range === 'custom') this.changed(); else this.preset(this.range); }
+  show(scope, live = false) { if (this.scope === scope && this.live === live) return; this.scope = scope; this.live = live; if (this.range === 'custom') this.changed(); else this.preset(this.range); }
   custom(from, to) { this.range = 'custom'; this.from = Math.min(from, to); this.to = Math.max(from, to); this.changed(); }
   clear() { for (const s of [...Object.values(this.seg), ...Object.values(this.game), this.week]) s.clear(); this.changed(); }
   keep(key, f) { if (!this.memo.has(key)) this.memo.set(key, f()); return this.memo.get(key); }
@@ -48,6 +52,8 @@ export class Model {
   inside(ms) { return ms >= this.from && ms < this.to + DAY && this.counts(ms); }
   daysOf(shift = 0) { return this.keep(`days|${shift}`, () => Array.from({ length: this.length }, (_, i) => this.from + i * DAY - shift).filter((d) => this.counts(d))); }
   get days() { return this.daysOf(); }
+  // the days of this period that only the game itself has counted so far
+  get tail() { return this.live ? this.own.filter(([d]) => this.inside(d)).map(([d]) => d) : []; }
   get back() { return this.length * DAY; }
   get comparable() { const first = this.active.length > 1 ? this.data.cube?.from ?? Infinity : this.data.start; return this.from - this.back >= Math.floor(first / DAY) * DAY; }
 
@@ -71,7 +77,7 @@ export class Model {
   // Map day -> value; null when Roblox does not split this metric by the chosen filters
   points(metric) { return this.keep(`p|${metric}`, () => this.pointsFor(metric, this.active)); }
   pointsFor(metric, active) {
-    if (!active.length) return new Map(this.data.series[metric] ?? []);
+    if (!active.length) return new Map([...(this.data.series[metric] ?? []), ...(this.live && OWN[metric] ? this.own.map(([d, v]) => [d, OWN[metric](v)]) : [])]);
     let parts; // [[weight key, points]]
     if (active.length === 1) {
       const [dim, set] = active[0], split = this.data.split[metric]?.[dim]; if (!split) return this.data.series[metric]?.some((p) => p[1]) || !(metric in this.data.series) ? null : new Map();
@@ -88,18 +94,21 @@ export class Model {
     return isRate(metric) ? new Map([...top].filter(([t]) => all.get(t)).map(([t, v]) => [t, v / all.get(t)])) : top;
   }
   line(metric, days = this.days) { const p = this.points(metric); return p && days.map((d) => p.get(d) ?? null); }
-  values(metric, shift) { const p = this.points(metric); return p && this.daysOf(shift).map((d) => p.get(d)).filter((v) => v != null); }
-  count(metric, shift = 0) { const v = this.values(metric, shift); return v?.length ? v.reduce((a, b) => a + b, 0) : null; }
-  mean(metric, shift = 0) { const v = this.values(metric, shift); return v?.length ? v.reduce((a, b) => a + b, 0) / v.length : null; }
+  // until = the last day that counts (of the chosen period, also when looking at the one before it)
+  values(metric, shift = 0, until = Infinity) { const p = this.points(metric); return p && this.daysOf(shift).filter((d) => d + shift <= until).map((d) => p.get(d)).filter((v) => v != null); }
+  count(metric, shift = 0, until) { const v = this.values(metric, shift, until); return v?.length ? v.reduce((a, b) => a + b, 0) : null; }
+  mean(metric, shift = 0, until) { const v = this.values(metric, shift, until); return v?.length ? v.reduce((a, b) => a + b, 0) / v.length : null; }
   // new players under the same filters
   get newPoints() {
     return this.keep('new', () => {
       const chosen = this.seg.IsNewUser, active = this.active.filter(([d]) => d !== 'IsNewUser'), keys = this.options('IsNewUser').map(([k]) => k).filter(newKey);
       if (!keys.length || (this.scope === 'roblox' && chosen.size && !keys.some((k) => chosen.has(k)))) return keys.length ? new Map() : null;
-      return this.pointsFor('DailyActiveUsers', [...active, ['IsNewUser', new Set(keys)]]);
+      const p = this.pointsFor('DailyActiveUsers', [...active, ['IsNewUser', new Set(keys)]]);
+      if (p && this.live && !this.active.length && this.data.records) for (const [d] of this.own) p.set(d, this.data.records.filter((r) => !r.ad && Math.floor((r.f * 1000) / DAY) * DAY === d).length);
+      return p;
     });
   }
-  fresh(shift = 0) { const p = this.newPoints; return p && this.daysOf(shift).map((d) => p.get(d) ?? 0); }
+  fresh(shift = 0, until = Infinity) { const p = this.newPoints; return p && this.daysOf(shift).filter((d) => d + shift <= until).map((d) => p.get(d) ?? 0); }
   // D7 of last week does not exist yet. So retention looks at the newest period of the same length that is already known.
   cohortDays(metric) { const p = this.points(metric), known = p ? [...p.keys()].filter((d) => d <= this.to) : [], end = known.length ? Math.max(...known) : this.to; return Array.from({ length: this.length }, (_, i) => this.from + i * DAY - (this.to - end)).filter((d) => this.counts(d)); }
   // retention of a period: every day counts as much as it had new players
@@ -109,11 +118,12 @@ export class Model {
     for (const day of this.cohortDays(metric)) { const d = day - shift, v = p.get(d); if (v == null) continue; const n = w?.size ? w.get(d) ?? 0 : 1; top += v * n; all += n; }
     return all ? top / all : null;
   }
-  number(name, shift = 0) {
-    const n = (m) => this.count(m, shift), per = (a, b, k = 1) => (a == null || !b ? null : (a / b) * k);
+  number(name, shift = 0, until = Infinity) {
+    // money comes from Roblox alone: its rates must not be divided by players of days without money numbers
+    const n = (m) => this.count(m, shift, /^(cvr|arp)/.test(name) ? Math.min(until, this.last) : until), per = (a, b, k = 1) => (a == null || !b ? null : (a / b) * k);
     switch (name) {
-      case 'dau': return this.mean('DailyActiveUsers', shift);
-      case 'new': { const f = this.fresh(shift); return f ? f.reduce((a, b) => a + b, 0) : null; }
+      case 'dau': return this.mean('DailyActiveUsers', shift, until);
+      case 'new': { const f = this.fresh(shift, until); return f?.length ? f.reduce((a, b) => a + b, 0) : null; }
       case 'session': return per(n('TotalPlayTimeHours'), n('Visits'), 60);
       case 'playtime': return per(n('TotalPlayTimeHours'), n('DailyActiveUsers'), 60);
       case 'sessionsPer': return per(n('Visits'), n('DailyActiveUsers'));
@@ -123,10 +133,12 @@ export class Model {
       case 'arppu': return per(n('DailyRevenue'), n('PayingUsers'));
       case 'arpdau': return per(n('DailyRevenue'), n('DailyActiveUsers'));
       case 'd1': return this.retention('ForwardD1Retention', shift); case 'd7': return this.retention('ForwardD7Retention', shift); case 'd30': return this.retention('ForwardD30Retention', shift);
-      default: return this.mean(name, shift);
+      default: return this.mean(name, shift, until);
     }
   }
-  before(name) { return this.comparable ? this.number(name, this.back) : null; }
+  // [now, before]: both only over days Roblox has finished. Today is not over, and the game counts a little differently (without the team).
+  compare(name) { return this.comparable ? [this.number(name, 0, this.last), this.number(name, this.back, this.last)] : [null, null]; }
+  before(name) { return this.compare(name)[1]; }
   unique(metric, part = 'now') { return this.filtered || this.week.size ? null : this.data.windows[this.range]?.[part]?.[metric] ?? null; }
   bench(metric) { return this.data.bench[metric] ?? null; }
   split(list) { return (list ?? []).map((s) => { const p = new Map(s.points); return { ...s, map: p, total: this.days.reduce((n, d) => n + (p.get(d) ?? 0), 0) }; }).filter((s) => s.total > 0).sort((a, b) => b.total - a.total); }

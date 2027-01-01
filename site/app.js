@@ -12,6 +12,7 @@ import { el, icon, F, DAY, btn, lamp, pop, closePop, item, toast, save, date, FU
 const app = document.getElementById('app'), GROUPS = [['Người chơi', ['tong-quan', 'giu-chan', 'hung-thu', 'nguoi-choi']], ['Trong game', ['map', 'kinh-te', 'su-kien']], ['Tiền và tiếp cận', ['doanh-thu', 'nguon-nguoi-choi']], ['Hệ thống', ['ky-thuat', 'nguon', 'thanh-vien']]];
 const ICONS = { 'tong-quan': 'gauge', 'giu-chan': 'stay', 'hung-thu': 'clock', 'nguoi-choi': 'user', map: 'map', 'kinh-te': 'coins', 'su-kien': 'event', 'doanh-thu': 'money', 'nguon-nguoi-choi': 'source', 'ky-thuat': 'tech', nguon: 'data', 'thanh-vien': 'users' };
 const GAME_PAGES = { map: ['map', 'level', 'fresh', 'pay', 'alive'], 'su-kien': ['map', 'level', 'fresh', 'pay', 'alive'], 'nguoi-choi': ['map', 'level', 'fresh', 'pay', 'alive'], 'kinh-te': ['level', 'fresh', 'pay', 'alive'] };
+const LIVE = new Set(['tong-quan', 'hung-thu']); // Roblox pages whose newest days the game fills in itself
 const PLAIN = new Set(['nguon', 'thanh-vien']);
 const ui = { people: 'list', sums: { y: true, s: true, g: true, h: true }, person: null, event: null, currency: null, sort: ['seconds', -1], find: '', idle: false, least: { hours: '', robux: '' }, shown: 50 };
 let me = null, games = [], game = null, m = null, P = {}, page = 'tong-quan', content, bar, notes = [];
@@ -109,8 +110,8 @@ function filterButton() {
   }, { end: true, cls: 'wide' });
 }
 function marks() {
-  const on = sets().flatMap(([name, set, options]) => [...set].map((k) => [set, k, `${name}: ${options().find(([v]) => v === k)?.[1] ?? k}`])), why = m.active.length > 1 && (m.why === 'split' ? m.from < m.data.cube.from && `Nhiều bộ lọc cùng lúc chỉ có số từ ${date(m.data.cube.from, FULL)}` : null), again = () => { m.changed(); redraw(); };
-  bar.replaceChildren(...(on.length ? [...on.map(([set, k, t]) => el('button', { type: 'button', class: 'chip', 'aria-label': `Bỏ ${t}`, onclick: () => { set.delete(k); again(); } }, t, icon('x', 16))), el('button', { type: 'button', class: 'text', onclick: () => { m.clear(); redraw(); } }, 'Xóa hết')] : []), ...(why ? [el('p', {}, why)] : []));
+  const on = sets().flatMap(([name, set, options]) => [...set].map((k) => [set, k, `${name}: ${options().find(([v]) => v === k)?.[1] ?? k}`])), why = m.active.length > 1 && (m.why === 'split' ? m.from < m.data.cube.from && `Nhiều bộ lọc cùng lúc chỉ có số từ ${date(m.data.cube.from, FULL)}` : null), again = () => { m.changed(); redraw(); }, tail = m.tail, late = tail.length > 0 && (m.filtered ? `Lọc theo người chơi chỉ có số đến ${date(m.last, FULL)}, các ngày sau Roblox chưa tính xong.` : `Roblox mới tính xong đến ${date(m.last, FULL)}. Từ ${date(tail[0], FULL)}, người chơi, lượt vào và giờ chơi là số game tự ghi, không gồm đội phát triển; ngày mới nhất có thể chưa trọn.`);
+  bar.replaceChildren(...(on.length ? [...on.map(([set, k, t]) => el('button', { type: 'button', class: 'chip', 'aria-label': `Bỏ ${t}`, onclick: () => { set.delete(k); again(); } }, t, icon('x', 16))), el('button', { type: 'button', class: 'text', onclick: () => { m.clear(); redraw(); } }, 'Xóa hết')] : []), ...[why, late].filter(Boolean).map((t) => el('p', {}, t)));
 }
 
 // ---------------------------------------------------------------- drawing
@@ -124,7 +125,7 @@ function frame(inside, actions = []) {
 function render() {
   hideTip(); closePop(); if (page === 'thanh-vien') { frame(members({ me, games, onWait: (n) => { me.waiting = n; const a = document.querySelector('nav a[href="#thanh-vien"]'); a?.querySelector('.mono')?.remove(); if (n) a?.append(el('span', { class: 'mono' }, n)); } })); return; }
   if (!m) return frame(welcome());
-  m.show(GAME_PAGES[page] ? 'game' : 'roblox'); bar = el('div', { class: 'chips' }); content = el('div', { class: 'content' });
+  m.show(GAME_PAGES[page] ? 'game' : 'roblox', LIVE.has(page)); bar = el('div', { class: 'chips' }); content = el('div', { class: 'content' });
   const mine = !me.rights || me.rights.includes('xuat') || game.source === 'file', actions = PLAIN.has(page) ? [] : [periodButton(), filterButton()];
   if (mine) actions.push(pop(el('button', { type: 'button', class: 'btn' }, icon('download'), 'Xuất'), () => el('div', { class: 'list' }, item('Kỳ đang chọn', () => getExport(true), { note: `${date(m.from, FULL)} – ${date(m.to, FULL)}` }), item('Toàn bộ lịch sử', () => getExport(false), { note: 'Mở lại được ở dashboard này' })), { end: true }));
   frame(el('div', {}, game.source === 'file' && el('div', { class: 'strip' }, el('span', { class: 'grow' }, `Đang xem ${game.file}, chỉ trên máy này. ${notes.join(' ')}`), me.admin && btn('Lưu cho cả đội', keep)), bar, content), actions);
